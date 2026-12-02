@@ -1,0 +1,64 @@
+import hashlib, hmac, json, re, time
+from urllib.parse import parse_qsl
+from aiohttp import web
+from pymongo import ReturnDocument
+import config as C, core as K
+
+J, pc = web.json_response, {}
+
+def verify(init):
+    try:
+        p = dict(parse_qsl(init, keep_blank_values=True)); h = p.pop("hash")
+        chk = "\n".join(f"{k}={v}" for k, v in sorted(p.items()))
+        key = hmac.new(b"WebAppData", C.BOT_TOKEN.encode(), hashlib.sha256).digest()
+        if hmac.new(key, chk.encode(), hashlib.sha256).hexdigest() == h: return json.loads(p["user"])
+    except Exception: pass
+
+def out(x): x["id"] = x.pop("_id"); return x
+
+async def api_list(r):
+    q, sort = r.query.get("q", ""), r.query.get("sort", "new")
+    if q:   # same fuzzy search as the bot
+        codes = [x[2] for x in await K.find(q, 50, 60)]
+        f = {"_id": {"$in": codes}}
+    else: f = {}
+    cur = K.S.find(f, {"buttons": 0, "photo": 0}).sort("views" if sort == "trending" else "updated", -1).limit(50)
+    return J([out(x) async for x in cur])
+
+async def api_story(r):
+    s = await K.S.find_one_and_update({"_id": r.match_info["c"]}, {"$inc": {"views": 1}}, projection={"photo": 0})
+    return J(out(s)) if s else J({}, status=404)
+
+async def api_me(r):
+    u = verify(r.headers.get("X-Init", ""))
+    if not u: return J({}, status=401)
+    d = await K.U.find_one_and_update({"_id": u["id"]}, {"$setOnInsert": {"theme": "dark", "joined": time.time()}},
+                                      upsert=True, return_document=ReturnDocument.AFTER)
+    return J({"id": u["id"], "name": u.get("first_name", ""), "username": u.get("username", ""),
+              "photo": u.get("photo_url", ""), "theme": d["theme"], "joined": d["joined"],
+              "base": f"https://t.me/{C.BOT_USERNAME}/{C.APP_SHORT}"})
+
+async def api_theme(r):
+    u = verify(r.headers.get("X-Init", ""))
+    if not u: return J({}, status=401)
+    th = (await r.json()).get("theme")
+    if th in ("dark", "light", "pink"): await K.U.update_one({"_id": u["id"]}, {"$set": {"theme": th}})
+    return J({"ok": 1})
+
+async def photo_route(r):
+    c = r.match_info["c"]
+    if c not in pc:
+        s = await K.S.find_one({"_id": c})
+        if not s: return web.Response(status=404)
+        pc[c] = (await K.bot.download_media(s["photo"], in_memory=True)).getvalue()
+    return web.Response(body=pc[c], content_type="image/jpeg", headers={"Cache-Control": "public,max-age=86400"})
+
+def make_app():
+    app = web.Application()
+    app.add_routes([web.get("/", lambda r: web.Response(text="OK")),
+                    web.get("/app", lambda r: web.FileResponse("app/index.html")),
+                    web.static("/static", "app"),
+                    web.get("/api/stories", api_list), web.get("/api/story/{c}", api_story),
+                    web.get("/api/me", api_me), web.post("/api/theme", api_theme),
+                    web.get("/photo/{c}", photo_route)])
+    return app
