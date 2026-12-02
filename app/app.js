@@ -1,7 +1,12 @@
 const tg = Telegram.WebApp; tg.ready(); tg.expand();
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const api = (p, o = {}) => fetch("/api/" + p, { ...o, headers: { "X-Init": tg.initData, "Content-Type": "application/json" } }).then(r => r.json());
+const api = async (p, o = {}) => {
+  const r = await fetch("/api/" + p, { ...o, headers: { "X-Init": tg.initData, "Content-Type": "application/json" } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && r.status !== 401) throw new Error(j.error || "Server error " + r.status);
+  return j;
+};
 const img = id => `/photo/${id}`;
 let me = {}, tab = "home", timer;
 
@@ -32,7 +37,7 @@ async function explore(q = "") {
 }
 
 function profile() {
-  const av = me.photo ? `<img src="${esc(me.photo)}">` : `<div class=av>${esc(me.name[0] || "U")}</div>`;
+  const av = me.photo ? `<img src="${esc(me.photo)}">` : `<div class=av>${esc((me.name || "U")[0])}</div>`;
   $("#view").innerHTML = `<div class=pf>${av}<h1 style="margin-top:12px">${esc(me.name)}</h1>
     <p style="color:var(--mut)">${me.username ? "@" + esc(me.username) + " · " : ""}ID ${me.id}</p>
     <p style="color:var(--mut)">Joined ${new Date(me.joined * 1000).toLocaleDateString()}</p>
@@ -65,10 +70,15 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
 
 (async () => {
   const t0 = Date.now();
-  me = await api("me");
-  if (me.theme) setTheme(me.theme);
-  await home();
-  const deep = tg.initDataUnsafe.start_param || new URLSearchParams(location.search).get("s");
-  if (deep) openStory(deep);
-  setTimeout(() => $("#splash").classList.add("h"), Math.max(0, 900 - (Date.now() - t0)));
+  try {
+    me = await api("me");
+    if (me.theme) setTheme(me.theme);
+    await home();
+    const deep = tg.initDataUnsafe.start_param || new URLSearchParams(location.search).get("s");
+    if (deep) openStory(deep);
+  } catch (e) {
+    $("#view").innerHTML = `<div class=pad><h2 style="margin-left:0">Kuch gadbad ho gayi</h2><p class=meta>${esc(e.message)}</p><button class=go onclick="location.reload()">Retry</button></div>`;
+  } finally {
+    setTimeout(() => $("#splash").classList.add("h"), Math.max(0, 900 - (Date.now() - t0)));
+  }
 })();
