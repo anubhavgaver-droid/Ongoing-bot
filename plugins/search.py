@@ -2,7 +2,7 @@ from pyrogram import Client, filters
 from pyrogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from core import S, flow, find, names, send_story, story_kb, sr
 
-CMDS = ["start", "admin", "addlog", "rmlog"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel"]
 NAV = ("⬅️ Back", "Next ➡️", "❌ Close")
 
 def search_kb(uid):

@@ -1,5 +1,6 @@
 import platform, time
 from pyrogram import Client, filters
+from pyrogram.types import ReplyKeyboardRemove
 import config as C
 from core import B, IK, U, owner, st, sr, log, send_story
 
@@ -39,3 +40,12 @@ async def pages(c, q):
          f"👨‍💻 **Developer:** {C.DEV_NAME}")
     rows = ([[B("💬 Contact Developer", u=C.DEV_LINK)]] if C.DEV_LINK else []) + [[B("⬅️ Back", "home")]]
     await q.message.edit_text(t, reply_markup=IK(rows))
+
+@Client.on_message(filters.command("cancel") & filters.private)
+async def cancel(c, m):
+    uid = m.from_user.id
+    s, r = st.pop(uid, None), sr.pop(uid, None)
+    if s and s.get("msg"):
+        try: await s["msg"].delete()
+        except Exception: pass
+    await m.reply("❌ Cancel ho gaya." if (s or r) else "Abhi koi task nahi chal raha.", reply_markup=ReplyKeyboardRemove())
