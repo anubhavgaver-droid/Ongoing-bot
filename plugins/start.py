@@ -1,0 +1,41 @@
+import platform, time
+from pyrogram import Client, filters
+import config as C
+from core import B, IK, U, owner, st, sr, log, send_story
+
+def home_kb(is_owner):
+    rows = [[B("📱 Open Mini App", w=f"{C.BASE_URL}/app")],
+            [B("✨ Features", "feat"), B("👨‍💻 About & Developer", "about")]]
+    if is_owner: rows.append([B("⚙️ Admin Panel", "adm")])
+    return IK(rows)
+
+WELCOME = ("👋 **Welcome to my Mini App!**\n\n🎧 Apni pasandida stories ke episodes yahan ek jagah paao.\n"
+           "🔎 Story ka naam likho, main dhoondh dunga.")
+
+@Client.on_message(filters.command("start") & filters.private)
+async def start(c, m):
+    u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None)
+    r = await U.update_one({"_id": u.id}, {"$setOnInsert": {"theme": "dark", "joined": time.time()},
+                                           "$set": {"name": u.first_name}}, upsert=True)
+    await log(f"{'#new_user' if r.upserted_id else '#start'}\n👤 {u.first_name} ({u.id})"
+              f"{' @' + u.username if u.username else ''}")
+    if len(m.command) > 1 and m.command[1].startswith("s_"):
+        return await send_story(m, m.command[1][2:])
+    await m.reply(WELCOME, reply_markup=home_kb(u.id == C.OWNER_ID))
+
+@Client.on_callback_query(filters.regex(r"^(feat|about|home)$"))
+async def pages(c, q):
+    back = IK([[B("⬅️ Back", "home")]])
+    if q.data == "home":
+        return await q.message.edit_text(WELCOME, reply_markup=home_kb(q.from_user.id == C.OWNER_ID))
+    if q.data == "feat":
+        t = ("✨ **Features**\n\n🔎 Smart search: naam ke saath thode extra words bhi chalte hain\n"
+             "👥 Group me bhi search\n📱 Mini App: Home, Explore, Trending, Profile\n"
+             "🎨 Dark, Light aur Pink themes\n🔗 Har story ka share link (Bot aur Mini App)\n"
+             "📃 Episodes 10-10 ke pages me, View All ke saath")
+        return await q.message.edit_text(t, reply_markup=back)
+    t = (f"ℹ️ **About Bot**\n\n📦 Version: {C.VERSION}\n🐍 Python: {platform.python_version()}\n"
+         f"🧱 Based on: Pyrogram, MongoDB, aiohttp\n📱 Telegram Mini App: Yes\n\n"
+         f"👨‍💻 **Developer:** {C.DEV_NAME}")
+    rows = ([[B("💬 Contact Developer", u=C.DEV_LINK)]] if C.DEV_LINK else []) + [[B("⬅️ Back", "home")]]
+    await q.message.edit_text(t, reply_markup=IK(rows))
