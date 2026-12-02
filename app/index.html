@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="hi" data-t="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Stories</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600&family=Sora:wght@600;800&display=swap" rel="stylesheet">
+<style>
+[data-t=dark]{--bg:#0d0a1f;--card:#1a1440;--tx:#f0edff;--mut:#9c94c9;--a1:#ff3d81;--a2:#ffb547}
+[data-t=light]{--bg:#f6f4ff;--card:#fff;--tx:#1a1440;--mut:#6f6896;--a1:#6a3df0;--a2:#ff7a59}
+[data-t=pink]{--bg:#2a0f22;--card:#401733;--tx:#ffeaf4;--mut:#d79ab9;--a1:#ff5ea8;--a2:#ffc2d9}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--tx);font:15px/1.5 Hind,sans-serif;padding-bottom:84px;transition:background .3s}
+h1,h2,.rk{font-family:Sora,sans-serif}
+h2{font-size:18px;margin:22px 16px 10px}
+#view{padding-top:env(safe-area-inset-top,0)}
+.top{padding:18px 16px 0}.top h1{font-size:24px}.top p{color:var(--mut)}
+.hero{position:relative;margin:14px 16px 0;height:230px;border-radius:22px;overflow:hidden;background:var(--card)}
+.hero img{width:100%;height:100%;object-fit:cover}
+.hero div{position:absolute;inset:auto 0 0;padding:44px 16px 14px;background:linear-gradient(transparent,rgba(8,5,20,.92));color:#fff}
+.hero b{font:800 20px Sora}.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;background:linear-gradient(90deg,var(--a1),var(--a2));color:#fff;margin-bottom:6px}
+.rail{display:flex;gap:6px;overflow-x:auto;padding:0 16px 4px;scrollbar-width:none}
+.tr{flex:none;display:flex;align-items:flex-end;width:150px}
+.rk{font-size:84px;line-height:.8;font-weight:800;color:transparent;-webkit-text-stroke:2px var(--a1);margin-right:-18px;z-index:1}
+.tr img{width:104px;height:148px;object-fit:cover;border-radius:14px;background:var(--card)}
+.row{display:flex;gap:12px;margin:0 16px 12px;padding:10px;background:var(--card);border-radius:16px}
+.row img{width:68px;height:92px;object-fit:cover;border-radius:10px;background:var(--bg)}
+.row b{font:600 16px Sora;display:block}.row small{color:var(--mut)}
+.on{color:var(--a2)}.done{color:#3ddc97}
+input.s{width:calc(100% - 32px);margin:16px;padding:13px 16px;border-radius:14px;border:2px solid transparent;background:var(--card);color:var(--tx);font:inherit;outline:0}
+input.s:focus{border-color:var(--a1)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);padding:8px 0 calc(8px + env(safe-area-inset-bottom,0));box-shadow:0 -6px 24px rgba(0,0,0,.25);z-index:5}
+nav button{flex:1;background:0;border:0;color:var(--mut);font:600 12px Sora;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button span{font-size:22px}nav button.a{color:var(--a1)}
+#sheet{position:fixed;inset:0;background:var(--bg);overflow:auto;z-index:9;transform:translateY(100%);transition:transform .3s;padding-bottom:40px}
+#sheet.o{transform:none}
+#sheet .po{width:100%;height:320px;object-fit:cover}
+.pad{padding:16px}.pad h1{font-size:24px}.meta{color:var(--mut);margin:4px 0 12px}
+.ep{display:block;width:100%;margin-top:10px;padding:14px;border:0;border-radius:14px;background:var(--card);color:var(--tx);font:600 15px Hind;text-align:left}
+.ep.big,.go{background:linear-gradient(90deg,var(--a1),var(--a2));color:#fff;text-align:center;border-radius:14px;padding:14px;border:0;font:600 15px Hind;width:100%;margin-top:10px}
+.pf{text-align:center;padding:30px 16px}.pf img,.av{width:96px;height:96px;border-radius:50%;object-fit:cover;background:var(--card);display:inline-flex;align-items:center;justify-content:center;font:800 36px Sora}
+.chips{display:flex;gap:10px;justify-content:center;margin:12px 0}
+.chip{padding:10px 18px;border-radius:99px;border:2px solid var(--card);background:var(--card);color:var(--tx);font:600 14px Hind}.chip.a{border-color:var(--a1)}
+.sk{height:92px;margin:0 16px 12px;border-radius:16px;background:linear-gradient(90deg,var(--card) 25%,var(--bg) 50%,var(--card) 75%);background-size:200%;animation:sh 1.2s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+#splash{position:fixed;inset:0;z-index:20;background:#0d0a1f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;color:#f0edff;transition:opacity .4s}
+#splash.h{opacity:0;pointer-events:none}
+.eq{display:flex;gap:6px;align-items:flex-end;height:56px}
+.eq i{width:8px;height:100%;border-radius:4px;background:linear-gradient(#ff3d81,#ffb547);animation:eq 1s ease-in-out infinite;transform-origin:bottom}
+.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}.eq i:nth-child(5){animation-delay:.6s}
+@keyframes eq{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+@media(prefers-reduced-motion:reduce){.eq i,.sk{animation:none}}
+</style>
+</head>
+<body>
+<div id="splash"><div class="eq"><i></i><i></i><i></i><i></i><i></i></div><h1 style="font-size:20px">Loading stories…</h1></div>
+<div id="view"></div>
+<div id="sheet"></div>
+<nav>
+  <button data-tab="home" class="a"><span>⌂</span>Home</button>
+  <button data-tab="explore"><span>⌕</span>Explore</button>
+  <button data-tab="profile"><span>☺</span>Profile</button>
+</nav>
+<script src="/static/app.js"></script>
+</body>
+</html>
