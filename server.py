@@ -1,4 +1,4 @@
-import hashlib, hmac, json, re, time
+import hashlib, hmac, json, logging, re, time
 from urllib.parse import parse_qsl
 from aiohttp import web
 from pymongo import ReturnDocument
@@ -53,9 +53,17 @@ async def photo_route(r):
         pc[c] = (await K.bot.download_media(s["photo"], in_memory=True)).getvalue()
     return web.Response(body=pc[c], content_type="image/jpeg", headers={"Cache-Control": "public,max-age=86400"})
 
+@web.middleware
+async def errs(request, handler):
+    try: return await handler(request)
+    except web.HTTPException: raise
+    except Exception as e:
+        logging.exception("api error " + request.path)
+        return J({"error": f"{type(e).__name__}: {e}"}, status=500)
+
 def make_app():
-    app = web.Application()
-    app.add_routes([web.get("/", lambda r: web.Response(text="OK")),
+    app = web.Application(middlewares=[errs])
+    app.add_routes([web.get("/", lambda r: web.FileResponse("app/index.html")),
                     web.get("/app", lambda r: web.FileResponse("app/index.html")),
                     web.static("/static", "app"),
                     web.get("/api/stories", api_list), web.get("/api/story/{c}", api_story),
