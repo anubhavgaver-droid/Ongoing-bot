@@ -4,7 +4,8 @@ from aiohttp import web
 from pymongo import ReturnDocument
 import config as C, core as K
 
-J, pc = web.json_response, {}
+pc = {}
+def J(d, **k): return web.json_response(d, dumps=lambda o: json.dumps(o, default=str), **k)
 
 def verify(init):
     try:
@@ -14,14 +15,14 @@ def verify(init):
         if hmac.new(key, chk.encode(), hashlib.sha256).hexdigest() == h: return json.loads(p["user"])
     except Exception: pass
 
-def out(x): x["id"] = x.pop("_id"); return x
+def out(x): x["id"] = str(x.pop("_id")); return x
 
 async def api_list(r):
     q, sort = r.query.get("q", ""), r.query.get("sort", "new")
     if q:   # same fuzzy search as the bot
         codes = [x[2] for x in await K.find(q, 50, 60)]
         f = {"_id": {"$in": codes}}
-    else: f = {}
+    else: f = {"_id": {"$type": "string"}, "name": {"$exists": True}}
     cur = K.S.find(f, {"buttons": 0, "photo": 0}).sort("views" if sort == "trending" else "updated", -1).limit(50)
     return J([out(x) async for x in cur])
 

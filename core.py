@@ -55,7 +55,7 @@ def group_kb(s):
 _names = {"t": 0, "d": {}}
 async def names():
     if time.time() - _names["t"] > 60:
-        _names["d"] = {x["_id"]: x["name"] async for x in S.find({}, {"name": 1})}
+        _names["d"] = {x["_id"]: x["name"] async for x in S.find({"_id": {"$type": "string"}, "name": {"$exists": True}}, {"name": 1})}
         _names["t"] = time.time()
     return _names["d"]
 
