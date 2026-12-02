@@ -1,7 +1,8 @@
-import asyncio, logging, random, string, time
+import asyncio, html, logging, random, string, time
 import aiohttp
 from motor.motor_asyncio import AsyncIOMotorClient
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from rapidfuzz import fuzz, process, utils
 import config as C
@@ -27,9 +28,11 @@ def links(c):
             f"https://t.me/{C.BOT_USERNAME}/{C.APP_SHORT}?startapp={c}")
 
 def cap(s):
+    h = html.escape
     state = "✅ Completed" if s["status"] == "completed" else "🔄 Ongoing"
-    return (f"🎧 **{s['name']}**\n\n📺 {s['platform']} • 🌐 {s['lang']}\n"
-            f"{state} • {s['released']}/{s['total']} episodes\n\n{s['desc']}")
+    d = s["desc"] if len(s["desc"]) < 600 else s["desc"][:600] + "…"
+    return (f"🎧 <b>{h(s['name'])}</b>\n\n📺 <b>Platform:</b> {h(s['platform'])}\n🌐 <b>Language:</b> {h(s['lang'])}\n"
+            f"📊 <b>Status:</b> {state}\n🎞 <b>Episodes:</b> {s['released']}/{s['total']}\n\n📖 <i>{h(d)}</i>")
 
 def story_kb(s, page=0, all_=False):
     if s["status"] == "completed" and s.get("complete_url"):
@@ -95,7 +98,7 @@ async def send_story(m, code, group=False):
     if not s:
         if not group: await m.reply("❌ Story nahi mili.")
         return
-    await m.reply_photo(s["photo"], caption=cap(s), reply_markup=group_kb(s) if group else story_kb(s))
+    await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML, reply_markup=group_kb(s) if group else story_kb(s))
     u = m.from_user
     where = f"group {m.chat.title}" if group else "bot"
     await log(f"#story_view\n👤 {u.first_name} ({u.id})\n📖 {s['name']}\n📍 {where}")
