@@ -1,28 +1,32 @@
 import time
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 import config as C, core as K
 from core import B, IK, S, st, flow, rid, links, bust, log
 from plugins.notify import open_picker
+from plugins.ads import ads_input, ADS_STEPS
+from pyrogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb"]
 HINT = "\n\n❌ Rokne ke liye /cancel"
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
-ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🧹 Auto Delete", "ad:show")]])
+ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🎯 Monetag Ads", "mt:menu")],
+                [B("📁 File Settings", "fs:menu")], [B("🧹 Auto Delete", "ad:show")]])
 Q = {"name": "📝 Story ka naam?", "total": "🔢 Total episodes kitne?",
      "released": "📡 Ab tak kitne episodes aa chuke?", "desc": "📖 Description bhejo.",
      "photo": "🖼 Story ki photo bhejo.", "bname": "🔘 Button ka naam? (jaise Episode 1 to 10)",
-     "burl": "🔗 Is button ka link bhejo.", "elink": "🎧 Complete story ka external link bhejo.",
+     "bsrc": "📎 Is button ke liye <b>file(s)</b> bhejo (ek ya kai), phir ✅ Done dabao.\n🔗 Ya seedha koi link bhejo.", "elink": "🎧 Complete story ka external link bhejo.",
      "newlink": "🔗 Naya link bhejo.", "ueps": "📡 Ab tak kitne episodes aa chuke?"}
 
 @Client.on_message(filters.command("admin") & filters.private & K.owner)
 async def admin_cmd(c, m): await m.reply("⚙️ Admin Panel", reply_markup=ADM)
 
-async def ask(uid, text, kb=None):
+async def ask(uid, text, kb=None, html=False):
     s = st[uid]
     if s.get("msg"):
         try: await s["msg"].delete()
         except Exception: pass
-    s["msg"] = await K.bot.send_message(uid, text, reply_markup=kb)
+    s["msg"] = await K.bot.send_message(uid, text, reply_markup=kb, **({"parse_mode": ParseMode.HTML} if html else {}))
 
 async def go(uid, step):
     st[uid]["step"] = step
@@ -31,6 +35,9 @@ async def go(uid, step):
     elif step == "status": await ask(uid, "Story ongoing hai ya completed?" + HINT,
                                      IK([[B("🔄 Ongoing", "stt:ongoing"), B("✅ Completed", "stt:completed")]]))
     elif step == "more": await ask(uid, "✅ Button save ho gaya." + HINT, IK([[B("➕ Add more button", "more"), B("✅ Done", "done")]]))
+    elif step == "bsrc":
+        st[uid]["d"]["_f"] = []
+        await ask(uid, Q[step], ReplyKeyboardMarkup([["✅ Done", "❌ Cancel"]], resize_keyboard=True), html=True)
     else: await ask(uid, Q[step] + HINT)
 
 async def fin(uid, text, code):
@@ -43,6 +50,7 @@ async def fin(uid, text, code):
 async def flow_text(c, m):
     uid, s = m.from_user.id, st[m.from_user.id]
     d, step, t, code = s["d"], s["step"], m.text.strip(), s.get("code")
+    if step in ADS_STEPS: return await ads_input(m, s)
     if step in ("total", "released", "ueps") and not t.isdigit(): return await m.reply("Number bhejo.")
     if step == "ueps":
         x = await S.find_one({"_id": code}); n = int(t)
@@ -60,8 +68,19 @@ async def flow_text(c, m):
     elif step == "total": d["total"] = int(t); nx = "status"
     elif step == "released": d["released"] = int(t); nx = "desc"
     elif step == "desc": d["desc"] = t; nx = "photo"
-    elif step == "bname": d["_b"] = t; nx = "burl"
-    elif step == "burl": d["buttons"].append({"t": d.pop("_b"), "u": t}); nx = "more"
+    elif step == "bname": d["_b"] = t; nx = "bsrc"
+    elif step == "bsrc":
+        if t == "❌ Cancel":
+            st.pop(uid); return await m.reply("❌ Cancel ho gaya.", reply_markup=ReplyKeyboardRemove())
+        if t == "✅ Done":
+            if not d.get("_f"): return await m.reply("Pehle kam se kam ek file bhejo.")
+            d["buttons"].append({"t": d.pop("_b"), "f": d.pop("_f")})
+        elif t.startswith("http"): d["buttons"].append({"t": d.pop("_b"), "u": t}); d.pop("_f", None)
+        else: return await m.reply("File bhejo, ya http se shuru hone wala link.")
+        x = await m.reply("✅ Saved", reply_markup=ReplyKeyboardRemove())
+        try: await x.delete()
+        except Exception: pass
+        nx = "more"
     elif step == "elink":
         if code:
             x = await S.find_one({"_id": code})
@@ -74,13 +93,26 @@ async def flow_text(c, m):
     except Exception: pass
     await go(uid, nx)
 
-@Client.on_message(filters.private & filters.photo & flow)
-async def flow_photo(c, m):
-    uid = m.from_user.id
-    if st[uid]["step"] == "photo":
-        st[uid]["d"]["photo"] = m.photo.file_id
+MEDIA = (filters.photo | filters.document | filters.video | filters.audio | filters.voice | filters.animation | filters.video_note)
+
+@Client.on_message(filters.private & MEDIA & flow)
+async def flow_media(c, m):
+    uid = m.from_user.id; s = st[uid]
+    if s["step"] == "photo" and m.photo:
+        s["d"]["photo"] = m.photo.file_id
         await m.delete()
-        await go(uid, "elink" if st[uid]["d"]["status"] == "completed" else "bname")
+        return await go(uid, "elink" if s["d"]["status"] == "completed" else "bname")
+    if s["step"] != "bsrc": return
+    db = K.CFG["files"]["db"]
+    if not db: return await m.reply("❌ Pehle DB channel set karo: /setdb -100xxxxxxxxxx")
+    r = await K.tg("copyMessage", chat_id=db, from_chat_id=uid, message_id=m.id)
+    if not r.get("ok"): return await m.reply(f"❌ DB channel me save nahi hui: {r.get('description')}")
+    s["d"]["_f"].append(r["result"]["message_id"])
+    txt = f"📎 {len(s['d']['_f'])} file(s) save hui. Aur bhejo ya ✅ Done dabao."
+    if s.get("cm"):
+        try: return await s["cm"].edit_text(txt)
+        except Exception: pass
+    s["cm"] = await m.reply(txt)
 
 async def finish(uid):
     s = st.pop(uid); d = s["d"]
@@ -161,7 +193,10 @@ async def cb(c, q):
         if not s["buttons"] and not extra: return await q.answer("Koi link nahi hai", show_alert=True)
         return await m.edit_text("Kiska link badalna hai?", reply_markup=btn_list(s, "clx", extra))
     if d.startswith("clx:"):
-        _, k, i = d.split(":"); st[uid] = {"d": {"buttons": []}, "code": k, "idx": i}
+        _, k, i = d.split(":"); x = await S.find_one({"_id": k})
+        if i != "c" and "f" in x["buttons"][int(i)]:
+            return await q.answer("Ye file button hai. Isko Remove karke nayi file ke saath Add karo.", show_alert=True)
+        st[uid] = {"d": {"buttons": []}, "code": k, "idx": i}
         return await go(uid, "newlink")
     if d.startswith("ue:"):
         st[uid] = {"d": {"buttons": []}, "code": d[3:]}; return await go(uid, "ueps")
