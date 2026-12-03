@@ -137,6 +137,7 @@ async def sweeper():
 
 # ---------- story views: every view is counted per user ----------
 async def track(u, s, where):
+    if not u: return
     try:
         v = await V.find_one_and_update({"_id": f"{u.id}:{s['_id']}"},
             {"$inc": {"n": 1}, "$set": {"uid": u.id, "code": s["_id"], "t": time.time()}},
@@ -159,7 +160,8 @@ async def send_story(m, code, group=False, auto=False):
     x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
                             reply_markup=group_kb(s) if group else story_kb(s))
     if auto: keep(x)
-    asyncio.create_task(track(m.from_user, s, f"group {m.chat.title}" if group else "bot"))
+    if m.from_user:        # anonymous admins / channel posts in groups have no user to count
+        asyncio.create_task(track(m.from_user, s, f"group {m.chat.title}" if group else "bot"))
 
 
 # ---------- notifications to groups / channels ----------
