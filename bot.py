@@ -1,8 +1,10 @@
-try:                                   # faster event loop (must be installed before anything else)
+import asyncio
+try:                                   # faster event loop (must be set up before pyrogram/motor are imported)
     import uvloop; uvloop.install()
 except ImportError:
     pass
-import asyncio, logging
+loop = asyncio.new_event_loop(); asyncio.set_event_loop(loop)   # uvloop does not create one by itself
+import logging
 from aiohttp import web
 from pyrogram import Client, idle
 import config as C, core
@@ -23,4 +25,4 @@ async def main():
     await idle()
 
 if __name__ == "__main__":
-    asyncio.get_event_loop().run_until_complete(main())
+    loop.run_until_complete(main())
