@@ -2,8 +2,9 @@ import time
 from pyrogram import Client, filters
 import config as C, core as K
 from core import B, IK, S, st, flow, rid, links, bust, log
+from plugins.notify import open_picker
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats"]
 HINT = "\n\n❌ Rokne ke liye /cancel"
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
 ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")]])
@@ -98,6 +99,8 @@ async def finish(uid):
     await K.bot.send_message(uid, f"✅ Story save ho gayi!\n\n🤖 Bot link:\n{b}\n\n📱 Mini App link:\n{a}",
                              disable_web_page_preview=True,
                              reply_markup=IK([[B("⬅️ Story Menu", "m:" + code)]]))
+    bust()
+    await open_picker(uid, code, "update" if s.get("code") else "new")
 
 async def story_menu(m, code):
     s = await S.find_one({"_id": code})
@@ -106,6 +109,7 @@ async def story_menu(m, code):
     kb = IK([[B("➕ Add Button", "ab:" + code), B("➖ Remove Button", "rb:" + code)],
              [B("🔗 Change Link", "cl:" + code), stt],
              [B("📡 Update Episodes", "ue:" + code), B("📎 Share Links", "lk:" + code)],
+             [B("📢 Send Notification", "nf:" + code)],
              [B("🗑 Delete Story", "del:" + code)], [B("⬅️ Back", "mng")]])
     await m.edit_text(f"📖 {s['name']}\n{s['status'].title()} • {s['released']}/{s['total']} ep • "
                       f"{len(s['buttons'])} buttons", reply_markup=kb)

@@ -1,4 +1,5 @@
 import platform, time
+from pymongo.errors import DuplicateKeyError
 from pyrogram import Client, filters
 from pyrogram.types import ReplyKeyboardRemove
 import config as C
@@ -13,13 +14,24 @@ def home_kb(is_owner):
 WELCOME = ("👋 **Welcome to my Mini App!**\n\n🎧 Apni pasandida stories ke episodes yahan ek jagah paao.\n"
            "🔎 Story ka naam likho, main dhoondh dunga.")
 
+REG = set()      # users already registered since boot: no DB call on repeat /start
+
+async def register(u):
+    """True only the first time this user ever starts the bot."""
+    if u.id in REG: return False
+    REG.add(u.id)
+    r = await U.update_one({"_id": u.id, "reg": {"$ne": True}}, {"$set": {"reg": True, "name": u.first_name}})
+    if r.modified_count: return True
+    try:
+        await U.insert_one({"_id": u.id, "reg": True, "name": u.first_name, "theme": "dark", "joined": time.time(), "views": 0})
+        return True
+    except DuplicateKeyError: return False
+
 @Client.on_message(filters.command("start") & filters.private)
 async def start(c, m):
     u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None)
-    r = await U.update_one({"_id": u.id}, {"$setOnInsert": {"theme": "dark", "joined": time.time()},
-                                           "$set": {"name": u.first_name}}, upsert=True)
-    await log(f"{'#new_user' if r.upserted_id else '#start'}\n👤 {u.first_name} ({u.id})"
-              f"{' @' + u.username if u.username else ''}")
+    if await register(u):
+        await log(f"#new_user\n👤 {u.first_name} ({u.id}){' @' + u.username if u.username else ''}")
     if len(m.command) > 1 and m.command[1].startswith("s_"):
         return await send_story(m, m.command[1][2:])
     await m.reply(WELCOME, reply_markup=home_kb(u.id == C.OWNER_ID))
