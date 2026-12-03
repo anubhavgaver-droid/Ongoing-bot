@@ -4,10 +4,10 @@ import config as C, core as K
 from core import B, IK, S, st, flow, rid, links, bust, log
 from plugins.notify import open_picker
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel"]
 HINT = "\n\n❌ Rokne ke liye /cancel"
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
-ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")]])
+ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🧹 Auto Delete", "ad:show")]])
 Q = {"name": "📝 Story ka naam?", "total": "🔢 Total episodes kitne?",
      "released": "📡 Ab tak kitne episodes aa chuke?", "desc": "📖 Description bhejo.",
      "photo": "🖼 Story ki photo bhejo.", "bname": "🔘 Button ka naam? (jaise Episode 1 to 10)",

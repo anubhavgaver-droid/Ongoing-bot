@@ -1,17 +1,17 @@
 from pyrogram import Client, filters
 from pyrogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from core import S, flow, find, names, send_story, story_kb, sr
+from core import S, flow, find, keep, names, send_story, story_kb, sr
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats"]
-NAV = ("⬅️ Back", "Next ➡️", "❌ Close")
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel"]
+NAV = ("◀️", "▶️", "❌")
 
 def search_kb(uid):
     r = sr[uid]; p = r["p"]
     rows = [[KeyboardButton(n)] for n in r["n"][p * 10:p * 10 + 10]]
     nav = []
-    if p > 0: nav.append(KeyboardButton("⬅️ Back"))
-    if (p + 1) * 10 < len(r["n"]): nav.append(KeyboardButton("Next ➡️"))
-    nav.append(KeyboardButton("❌ Close"))
+    if p > 0: nav.append(KeyboardButton("◀️"))
+    if (p + 1) * 10 < len(r["n"]): nav.append(KeyboardButton("▶️"))
+    nav.append(KeyboardButton("❌"))
     return ReplyKeyboardMarkup(rows + [nav], resize_keyboard=True)
 
 @Client.on_message(filters.private & filters.text & ~filters.command(CMDS) & ~flow)
@@ -19,24 +19,24 @@ async def pm_search(c, m):
     uid, t = m.from_user.id, m.text.strip()
     r = sr.get(uid)
     if r and t in NAV:
-        if t == "❌ Close":
+        if t == "❌":
             sr.pop(uid); return await m.reply("Closed.", reply_markup=ReplyKeyboardRemove())
-        r["p"] += 1 if t.startswith("Next") else -1
-        return await m.reply(f"Page {r['p'] + 1}", reply_markup=search_kb(uid))
+        r["p"] += 1 if t == "▶️" else -1
+        return keep(await m.reply(f"Page {r['p'] + 1}", reply_markup=search_kb(uid)))
     code = next((k for k, v in (await names()).items() if v == t), None)   # tapped a result button
-    if code: return await send_story(m, code)
+    if code: return await send_story(m, code, auto=True)
     res = await find(t, 30, 70)
     if not res: return await m.reply("❌ Koi story nahi mili.")
-    if len(res) == 1: return await send_story(m, res[0][2])
+    if len(res) == 1: return await send_story(m, res[0][2], auto=True)
     sr[uid] = {"n": [x[0] for x in res], "p": 0}
-    await m.reply(f"🔎 {len(res)} result mile", reply_markup=search_kb(uid))
+    keep(await m.reply(f"🔎 {len(res)} result mile", reply_markup=search_kb(uid)))
 
 @Client.on_message(filters.group & filters.text & ~filters.command(CMDS))
 async def group_search(c, m):
     t = (m.text or "").strip()
     if not 3 <= len(t) <= 80: return
     res = await find(t, 1, 88)          # strict cutoff so normal chat doesn't trigger it
-    if res: await send_story(m, res[0][2], group=True)
+    if res: await send_story(m, res[0][2], group=True, auto=True)
 
 @Client.on_callback_query(filters.regex(r"^(pg|all):"))
 async def pages(c, q):
