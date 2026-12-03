@@ -9,10 +9,11 @@ from rapidfuzz import fuzz, process, utils
 import config as C
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
-S, U, V, SET = db.stories, db.users, db.views, db.settings
+S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
 CACHE = {}                      # short-lived API cache
+CFG = {"autodel": 24}           # hours after which search results are deleted (0 = off)
 LOG = {"chat": None}            # log channel id (kept in memory = no DB hit per log)
 rid = lambda: "".join(random.choices(string.ascii_letters + string.digits, k=6))
 
@@ -41,12 +42,12 @@ def story_kb(s, page=0, all_=False):
     if s["status"] == "completed" and s.get("complete_url"):
         rows = [[B("🎧 Click here to listen complete story", u=s["complete_url"])]]
     else:
-        bs = s["buttons"]
-        rows = [[B(b["t"], u=b["u"])] for b in (bs if all_ else bs[page * 10:page * 10 + 10])]
+        bs = s["buttons"][::-1]                 # bot only: latest episode on top, older ones below
+        rows = [[B(b["t"], u=b["u"])] for b in (bs[:95] if all_ else bs[page * 10:page * 10 + 10])]
         if not all_:
             nav = []
-            if page > 0: nav.append(B("⬅️ Back", f"pg:{s['_id']}:{page - 1}"))
-            if (page + 1) * 10 < len(bs): nav.append(B("Next ➡️", f"pg:{s['_id']}:{page + 1}"))
+            if page > 0: nav.append(B("◀️", f"pg:{s['_id']}:{page - 1}"))
+            if (page + 1) * 10 < len(bs): nav.append(B("▶️", f"pg:{s['_id']}:{page + 1}"))
             if nav: rows.append(nav)
             if len(bs) > 10: rows.append([B("📜 View All", f"all:{s['_id']}")])
     rows.append([B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}")])
@@ -85,7 +86,9 @@ async def tgsend(chat, text): return await tg("sendMessage", chat_id=chat, text=
 
 async def init():
     await S.create_index("updated"); await S.create_index("views")
+    await DEL.create_index("at")
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
+    x = await SET.find_one({"_id": "autodel"}); CFG["autodel"] = x.get("h", 24) if x else 24
 
 async def targets():
     x = await SET.find_one({"_id": "targets"}); return (x or {}).get("list", [])
@@ -110,6 +113,28 @@ class LogH(logging.Handler):       # forwards every ERROR in the bot to the log 
             except Exception: pass
 
 
+# ---------- auto-delete of search results (stored in MongoDB, so restarts don't lose the schedule) ----------
+async def _schedule(chat, msg):
+    h = CFG["autodel"]
+    if h: await DEL.insert_one({"chat": chat, "msg": msg, "at": time.time() + h * 3600})
+
+def keep(msg): asyncio.create_task(_schedule(msg.chat.id, msg.id))
+
+async def sweeper():
+    while True:
+        try:
+            due = [x async for x in DEL.find({"at": {"$lte": time.time()}}).limit(100)]
+            done = []
+            for x in due:
+                r = await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
+                if r.get("error_code") == 429:
+                    await asyncio.sleep(r.get("parameters", {}).get("retry_after", 5)); break
+                done.append(x["_id"])           # deleted, or already gone / not allowed: either way stop retrying
+            if done: await DEL.delete_many({"_id": {"$in": done}})
+        except Exception: logging.exception("sweeper")
+        await asyncio.sleep(60)
+
+
 # ---------- story views: every view is counted per user ----------
 async def track(u, s, where):
     try:
@@ -123,14 +148,17 @@ async def track(u, s, where):
                   f"🔁 Is story ko: {v['n']} baar\n👁 Us user ke total views: {t['views']}\n📍 {where}")
     except Exception: logging.exception("track")
 
-async def send_story(m, code, group=False):
+async def _bump(code): await S.update_one({"_id": code}, {"$inc": {"views": 1}})
+
+async def send_story(m, code, group=False, auto=False):
     s = await S.find_one({"_id": code})
     if not s:
         if not group: await m.reply("❌ Story nahi mili.")
         return
-    asyncio.create_task(S.update_one({"_id": code}, {"$inc": {"views": 1}}))
-    await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
-                        reply_markup=group_kb(s) if group else story_kb(s))
+    asyncio.create_task(_bump(code))
+    x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
+                            reply_markup=group_kb(s) if group else story_kb(s))
+    if auto: keep(x)
     asyncio.create_task(track(m.from_user, s, f"group {m.chat.title}" if group else "bot"))
 
 

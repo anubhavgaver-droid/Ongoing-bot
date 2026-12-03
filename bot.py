@@ -19,6 +19,7 @@ core.bot = bot
 async def main():
     await bot.start()
     await core.init()
+    asyncio.create_task(core.sweeper())
     run = web.AppRunner(make_app()); await run.setup()
     await web.TCPSite(run, "0.0.0.0", C.PORT).start()
     await core.log("#restart\n✅ Bot started")
