@@ -1,6 +1,7 @@
 import asyncio, html, logging, random, string, time
 import aiohttp
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import ReturnDocument
 from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -8,9 +9,11 @@ from rapidfuzz import fuzz, process, utils
 import config as C
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
-S, U, SET = db.stories, db.users, db.settings
+S, U, V, SET = db.stories, db.users, db.views, db.settings
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
+CACHE = {}                      # short-lived API cache
+LOG = {"chat": None}            # log channel id (kept in memory = no DB hit per log)
 rid = lambda: "".join(random.choices(string.ascii_letters + string.digits, k=6))
 
 async def _flow(_, __, m): return bool(m.from_user) and m.from_user.id in st
@@ -62,7 +65,7 @@ async def names():
         _names["t"] = time.time()
     return _names["d"]
 
-def bust(): _names["t"] = 0
+def bust(): _names["t"] = 0; CACHE.clear()
 
 async def find(q, limit=10, cutoff=75):
     """returns [(name, score, code)] - exact name with some extra words around still matches"""
@@ -70,35 +73,87 @@ async def find(q, limit=10, cutoff=75):
                            score_cutoff=cutoff, limit=limit)
 
 
-# ---------- log channel ----------
+# ---------- Telegram Bot API over one shared HTTP session (fast, no peer cache problems) ----------
+_http = None
+async def tg(method, **kw):
+    global _http
+    if _http is None or _http.closed: _http = aiohttp.ClientSession()
+    async with _http.post(f"https://api.telegram.org/bot{C.BOT_TOKEN}/{method}", json=kw) as r:
+        return await r.json()
+
+async def tgsend(chat, text): return await tg("sendMessage", chat_id=chat, text=text[:4000], disable_web_page_preview=True)
+
+async def init():
+    await S.create_index("updated"); await S.create_index("views")
+    x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
+
+async def targets():
+    x = await SET.find_one({"_id": "targets"}); return (x or {}).get("list", [])
+
+
+# ---------- log channel (fire-and-forget: never slows the user) ----------
 _sending = False
-async def log(text):
+async def _log(text):
     global _sending
-    s = await SET.find_one({"_id": "log"})
-    if not s: return
     _sending = True
-    try: await tgsend(s["chat"], text)
+    try: await tgsend(LOG["chat"], text)
     except Exception: pass
     finally: _sending = False
 
-async def tgsend(chat, text):      # plain Bot API call: works even after restart (no peer cache needed)
-    async with aiohttp.ClientSession() as ses:
-        async with ses.post(f"https://api.telegram.org/bot{C.BOT_TOKEN}/sendMessage",
-                            json={"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True}) as r:
-            return await r.json()
+async def log(text):
+    if LOG["chat"]: asyncio.create_task(_log(text))
 
 class LogH(logging.Handler):       # forwards every ERROR in the bot to the log channel
     def emit(self, r):
-        if r.levelno >= logging.ERROR and not _sending:
-            try: asyncio.get_event_loop().create_task(log(f"#error\n{r.name}\n{self.format(r)[-900:]}"))
+        if r.levelno >= logging.ERROR and not _sending and LOG["chat"]:
+            try: asyncio.get_event_loop().create_task(_log(f"#error\n{r.name}\n{self.format(r)[-900:]}"))
             except Exception: pass
 
+
+# ---------- story views: every view is counted per user ----------
+async def track(u, s, where):
+    try:
+        v = await V.find_one_and_update({"_id": f"{u.id}:{s['_id']}"},
+            {"$inc": {"n": 1}, "$set": {"uid": u.id, "code": s["_id"], "t": time.time()}},
+            upsert=True, return_document=ReturnDocument.AFTER)
+        t = await U.find_one_and_update({"_id": u.id},
+            {"$inc": {"views": 1}, "$setOnInsert": {"theme": "dark", "joined": time.time()}},
+            upsert=True, return_document=ReturnDocument.AFTER)
+        await log(f"#story_view\n👤 {u.first_name} ({u.id})\n📖 {s['name']}\n"
+                  f"🔁 Is story ko: {v['n']} baar\n👁 Us user ke total views: {t['views']}\n📍 {where}")
+    except Exception: logging.exception("track")
+
 async def send_story(m, code, group=False):
-    s = await S.find_one_and_update({"_id": code}, {"$inc": {"views": 1}})
+    s = await S.find_one({"_id": code})
     if not s:
         if not group: await m.reply("❌ Story nahi mili.")
         return
-    await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML, reply_markup=group_kb(s) if group else story_kb(s))
-    u = m.from_user
-    where = f"group {m.chat.title}" if group else "bot"
-    await log(f"#story_view\n👤 {u.first_name} ({u.id})\n📖 {s['name']}\n📍 {where}")
+    asyncio.create_task(S.update_one({"_id": code}, {"$inc": {"views": 1}}))
+    await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
+                        reply_markup=group_kb(s) if group else story_kb(s))
+    asyncio.create_task(track(m.from_user, s, f"group {m.chat.title}" if group else "bot"))
+
+
+# ---------- notifications to groups / channels ----------
+def notice(s, kind):
+    h = html.escape
+    state = "🏁 Story complete!" if s["status"] == "completed" else "🔄 Ongoing"
+    d = s["desc"] if len(s["desc"]) < 450 else s["desc"][:450] + "…"
+    L = ["🆕 <b>New Story Added!</b>" if kind == "new" else "🔔 <b>New Update!</b>", "",
+         f"🎧 <b>{h(s['name'])}</b>", "",
+         f"📺 <b>Platform:</b> {h(s['platform'])}", f"🌐 <b>Language:</b> {h(s['lang'])}",
+         f"📊 <b>Status:</b> {state}", f"🎞 <b>Episodes:</b> {s['released']}/{s['total']}"]
+    if kind != "new" and s["buttons"]: L.append(f"🆕 <b>Latest:</b> {h(s['buttons'][-1]['t'])}")
+    return "\n".join(L + ["", f"📖 <i>{h(d)}</i>"])
+
+async def notify(code, kind, tgs):
+    s = await S.find_one({"_id": code}); b, a = links(code)
+    kb = {"inline_keyboard": [[{"text": "📱 Open in Mini App", "url": a}], [{"text": "🤖 Open in Bot", "url": b}]]}
+    async def one(t):
+        r = await tg("sendPhoto", chat_id=t["id"], photo=s["photo"], caption=notice(s, kind),
+                     parse_mode="HTML", reply_markup=kb)
+        return t, bool(r.get("ok")), r.get("description")
+    res = await asyncio.gather(*[one(t) for t in tgs])
+    await S.update_one({"_id": code}, {"$set": {"notified": True}})
+    await log(f"#notification\n📖 {s['name']}\n📤 {sum(1 for x in res if x[1])}/{len(res)} chats me gayi")
+    return res

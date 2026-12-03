@@ -2,10 +2,15 @@ import hashlib, hmac, json, logging, re, time
 from urllib.parse import parse_qsl
 from aiohttp import web
 from pymongo import ReturnDocument
+try:
+    import orjson
+    _dumps = lambda o: orjson.dumps(o, default=str).decode()
+except ImportError:
+    _dumps = lambda o: json.dumps(o, default=str)
 import config as C, core as K
 
 pc = {}
-def J(d, **k): return web.json_response(d, dumps=lambda o: json.dumps(o, default=str), **k)
+def J(d, **k): return web.json_response(d, dumps=_dumps, **k)
 
 def verify(init):
     try:
@@ -19,12 +24,15 @@ def out(x): x["id"] = str(x.pop("_id")); return x
 
 async def api_list(r):
     q, sort = r.query.get("q", ""), r.query.get("sort", "new")
+    hit = K.CACHE.get(sort) if not q else None
+    if hit and time.time() - hit[0] < 15: return J(hit[1])
     if q:   # same fuzzy search as the bot
-        codes = [x[2] for x in await K.find(q, 50, 60)]
-        f = {"_id": {"$in": codes}}
+        f = {"_id": {"$in": [x[2] for x in await K.find(q, 50, 60)]}}
     else: f = {"_id": {"$type": "string"}, "name": {"$exists": True}}
     cur = K.S.find(f, {"buttons": 0, "photo": 0}).sort("views" if sort == "trending" else "updated", -1).limit(50)
-    return J([out(x) async for x in cur])
+    data = [out(x) async for x in cur]
+    if not q: K.CACHE[sort] = (time.time(), data)
+    return J(data)
 
 async def api_story(r):
     s = await K.S.find_one_and_update({"_id": r.match_info["c"]}, {"$inc": {"views": 1}}, projection={"photo": 0})
@@ -36,7 +44,7 @@ async def api_me(r):
     d = await K.U.find_one_and_update({"_id": u["id"]}, {"$setOnInsert": {"theme": "dark", "joined": time.time()}},
                                       upsert=True, return_document=ReturnDocument.AFTER)
     return J({"id": u["id"], "name": u.get("first_name", ""), "username": u.get("username", ""),
-              "photo": u.get("photo_url", ""), "theme": d["theme"], "joined": d["joined"],
+              "photo": u.get("photo_url", ""), "theme": d.get("theme", "dark"), "joined": d.get("joined", time.time()),
               "base": f"https://t.me/{C.BOT_USERNAME}/{C.APP_SHORT}"})
 
 async def api_theme(r):
@@ -51,12 +59,17 @@ async def photo_route(r):
     if c not in pc:
         s = await K.S.find_one({"_id": c})
         if not s: return web.Response(status=404)
+        if len(pc) > 150: pc.pop(next(iter(pc)))      # keep memory small on free tier
         pc[c] = (await K.bot.download_media(s["photo"], in_memory=True)).getvalue()
     return web.Response(body=pc[c], content_type="image/jpeg", headers={"Cache-Control": "public,max-age=86400"})
 
 @web.middleware
 async def errs(request, handler):
-    try: return await handler(request)
+    try:
+        resp = await handler(request)
+        if resp.content_type in ("application/json", "text/html", "application/javascript", "text/javascript", "text/css"):
+            resp.enable_compression()
+        return resp
     except web.HTTPException: raise
     except Exception as e:
         logging.exception("api error " + request.path)

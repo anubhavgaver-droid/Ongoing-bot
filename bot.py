@@ -1,3 +1,7 @@
+try:                                   # faster event loop (must be installed before anything else)
+    import uvloop; uvloop.install()
+except ImportError:
+    pass
 import asyncio, logging
 from aiohttp import web
 from pyrogram import Client, idle
@@ -12,6 +16,7 @@ core.bot = bot
 
 async def main():
     await bot.start()
+    await core.init()
     run = web.AppRunner(make_app()); await run.setup()
     await web.TCPSite(run, "0.0.0.0", C.PORT).start()
     await core.log("#restart\n✅ Bot started")
