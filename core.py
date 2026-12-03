@@ -1,4 +1,4 @@
-import asyncio, html, logging, random, string, time
+import asyncio, datetime, html, logging, random, string, time
 import aiohttp
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ReturnDocument
@@ -10,10 +10,15 @@ import config as C
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
 S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
+VER, ST = db.verify, db.stats       # verification tokens, daily stats
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
 CACHE = {}                      # short-lived API cache
-CFG = {"autodel": 24}           # hours after which search results are deleted (0 = off)
+CFG = {"autodel": 24,           # hours after which search results are deleted (0 = off)
+       "ads": {"on": False, "mode": "every", "n": 3, "steps": 1, "time": 60, "zone": ""},
+       "files": {"db": 0, "protect": False, "ttl": 30}}   # DB channel id, protect content, delete-after minutes
+
+async def save_cfg(key): await SET.update_one({"_id": key}, {"$set": {"v": CFG[key]}}, upsert=True)
 LOG = {"chat": None}            # log channel id (kept in memory = no DB hit per log)
 rid = lambda: "".join(random.choices(string.ascii_letters + string.digits, k=6))
 
@@ -42,8 +47,9 @@ def story_kb(s, page=0, all_=False):
     if s["status"] == "completed" and s.get("complete_url"):
         rows = [[B("🎧 Click here to listen complete story", u=s["complete_url"])]]
     else:
-        bs = s["buttons"][::-1]                 # bot only: latest episode on top, older ones below
-        rows = [[B(b["t"], u=b["u"])] for b in (bs[:95] if all_ else bs[page * 10:page * 10 + 10])]
+        bs = list(enumerate(s["buttons"]))[::-1]          # bot only: latest episode on top
+        sl = bs[:95] if all_ else bs[page * 10:page * 10 + 10]
+        rows = [[B(b["t"], u=b["u"]) if "u" in b else B(b["t"], f"gf:{s['_id']}:{i}")] for i, b in sl]
         if not all_:
             nav = []
             if page > 0: nav.append(B("◀️", f"pg:{s['_id']}:{page - 1}"))
@@ -89,6 +95,10 @@ async def init():
     await DEL.create_index("at")
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
     x = await SET.find_one({"_id": "autodel"}); CFG["autodel"] = x.get("h", 24) if x else 24
+    for k in ("ads", "files"):
+        x = await SET.find_one({"_id": k})
+        if x: CFG[k].update(x["v"])
+    await VER.create_index("at", expireAfterSeconds=86400)
 
 async def targets():
     x = await SET.find_one({"_id": "targets"}); return (x or {}).get("list", [])
@@ -117,6 +127,9 @@ class LogH(logging.Handler):       # forwards every ERROR in the bot to the log 
 async def _schedule(chat, msg):
     h = CFG["autodel"]
     if h: await DEL.insert_one({"chat": chat, "msg": msg, "at": time.time() + h * 3600})
+
+async def schedule_after(chat, msg, secs):
+    await DEL.insert_one({"chat": chat, "msg": msg, "at": time.time() + secs})
 
 def keep(msg): asyncio.create_task(_schedule(msg.chat.id, msg.id))
 
