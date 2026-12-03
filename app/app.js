@@ -85,7 +85,9 @@ async function openStory(id) {
   const s = await api("story/" + id);
   const eps = s.status === "completed" && s.complete_url
     ? `<button class="ep big" onclick="tg.openLink('${esc(s.complete_url)}')">🎧 ${t("listen")}</button>`
-    : s.buttons.map(b => `<button class=ep onclick="tg.openLink('${esc(b.u)}')">▶ ${esc(b.t)}</button>`).join("");
+    : s.buttons.map(b => b.file
+      ? `<button class=ep onclick="tg.openTelegramLink('${me.bot}?start=f_${id}_${b.i}')">▶ ${esc(b.t)}</button>`
+      : `<button class=ep onclick="tg.openLink('${esc(b.u)}')">▶ ${esc(b.t)}</button>`).join("");
   sh.innerHTML = `<img class=po src="${img(id)}"><div class=pad><h1>${esc(s.name)}</h1>
     <p class=meta>${esc(s.platform)} · ${esc(s.lang)} · ${status(s)} · ${s.released}/${s.total} ${t("ep")} · ${s.views} ${t("views")}</p>
     <p>${esc(s.desc)}</p>${eps}<button class=go onclick="share('${id}')">${t("shareS")}</button></div>`;
