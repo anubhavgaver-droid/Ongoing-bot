@@ -3,6 +3,7 @@ from pymongo.errors import DuplicateKeyError
 from pyrogram import Client, filters
 from pyrogram.types import ReplyKeyboardRemove
 import config as C
+import core as K
 from plugins.files import request
 from core import B, IK, U, owner, st, sr, log, send_story
 
@@ -30,7 +31,7 @@ async def register(u):
 
 @Client.on_message(filters.command("start") & filters.private)
 async def start(c, m):
-    u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None)
+    u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None); K.PENDING.pop(u.id, None)
     if await register(u):
         await log(f"#new_user\n👤 {u.first_name} ({u.id}){' @' + u.username if u.username else ''}")
     if len(m.command) > 1 and m.command[1].startswith("f_"):

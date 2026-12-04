@@ -1,4 +1,4 @@
-import time
+import asyncio, time
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode
 import config as C, core as K
@@ -6,6 +6,12 @@ from core import B, IK, S, st, flow, rid, links, bust, log
 from plugins.notify import open_picker
 from plugins.ads import ads_input, ADS_STEPS
 from pyrogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
+
+def fix_url(t):
+    """Telegram rejects the whole message if one button URL is invalid, so check every link."""
+    t = t.strip()
+    if t.startswith(("t.me/", "telegram.me/")): t = "https://" + t
+    return t if t.startswith(("http://", "https://", "tg://")) and " " not in t else None
 
 CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb"]
 HINT = "\n\n❌ Rokne ke liye /cancel"
@@ -15,7 +21,8 @@ ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("�
 Q = {"name": "📝 Story ka naam?", "total": "🔢 Total episodes kitne?",
      "released": "📡 Ab tak kitne episodes aa chuke?", "desc": "📖 Description bhejo.",
      "photo": "🖼 Story ki photo bhejo.", "bname": "🔘 Button ka naam? (jaise Episode 1 to 10)",
-     "bsrc": "📎 Is button ke liye <b>file(s)</b> bhejo (ek ya kai), phir ✅ Done dabao.\n🔗 Ya seedha koi link bhejo.", "elink": "🎧 Complete story ka external link bhejo.",
+     "bsrc": "📎 Is button ke liye <b>file(s)</b> bhejo (ek ya kai), phir ✅ Done dabao.",
+     "burl": "🔗 Is button ka link bhejo (https://...).", "elink": "🎧 Complete story ka external link bhejo.",
      "newlink": "🔗 Naya link bhejo.", "ueps": "📡 Ab tak kitne episodes aa chuke?"}
 
 @Client.on_message(filters.command("admin") & filters.private & K.owner)
@@ -35,6 +42,9 @@ async def go(uid, step):
     elif step == "status": await ask(uid, "Story ongoing hai ya completed?" + HINT,
                                      IK([[B("🔄 Ongoing", "stt:ongoing"), B("✅ Completed", "stt:completed")]]))
     elif step == "more": await ask(uid, "✅ Button save ho gaya." + HINT, IK([[B("➕ Add more button", "more"), B("✅ Done", "done")]]))
+    elif step == "btype":
+        await ask(uid, "➕ Ye button kis tarah ka hoga?" + HINT,
+                  IK([[B("📁 File(s) - bot khud bhejega", "bt:file")], [B("🔗 External Link", "bt:link")]]))
     elif step == "bsrc":
         st[uid]["d"]["_f"] = []
         await ask(uid, Q[step], ReplyKeyboardMarkup([["✅ Done", "❌ Cancel"]], resize_keyboard=True), html=True)
@@ -52,6 +62,9 @@ async def flow_text(c, m):
     d, step, t, code = s["d"], s["step"], m.text.strip(), s.get("code")
     if step in ADS_STEPS: return await ads_input(m, s)
     if step in ("total", "released", "ueps") and not t.isdigit(): return await m.reply("Number bhejo.")
+    if step in ("burl", "newlink", "elink"):
+        t = fix_url(t)
+        if not t: return await m.reply("❌ Sahi link bhejo, jaise https://example.com")
     if step == "ueps":
         x = await S.find_one({"_id": code}); n = int(t)
         await S.update_one({"_id": code}, {"$set": {"released": n, "total": max(n, x["total"]), "updated": time.time()}})
@@ -68,15 +81,23 @@ async def flow_text(c, m):
     elif step == "total": d["total"] = int(t); nx = "status"
     elif step == "released": d["released"] = int(t); nx = "desc"
     elif step == "desc": d["desc"] = t; nx = "photo"
-    elif step == "bname": d["_b"] = t; nx = "bsrc"
+    elif step == "bname": d["_b"] = t; nx = "btype"
+    elif step == "btype": return await m.reply("Upar diye gaye buttons se File ya Link chuno.")
+    elif step == "burl": d["buttons"].append({"t": d.pop("_b"), "u": t}); nx = "more"
     elif step == "bsrc":
         if t == "❌ Cancel":
             st.pop(uid); return await m.reply("❌ Cancel ho gaya.", reply_markup=ReplyKeyboardRemove())
         if t == "✅ Done":
+            for _ in range(120):                       # wait (max 60 s) for files still being saved
+                if not s.get("pend"): break
+                await asyncio.sleep(0.5)
             if not d.get("_f"): return await m.reply("Pehle kam se kam ek file bhejo.")
             d["buttons"].append({"t": d.pop("_b"), "f": d.pop("_f")})
-        elif t.startswith("http"): d["buttons"].append({"t": d.pop("_b"), "u": t}); d.pop("_f", None)
-        else: return await m.reply("File bhejo, ya http se shuru hone wala link.")
+            if s.get("cm"):
+                try: await s["cm"].delete()
+                except Exception: pass
+                s["cm"] = None
+        else: return await m.reply("File bhejo, phir ✅ Done dabao.")
         x = await m.reply("✅ Saved", reply_markup=ReplyKeyboardRemove())
         try: await x.delete()
         except Exception: pass
@@ -97,7 +118,8 @@ MEDIA = (filters.photo | filters.document | filters.video | filters.audio | filt
 
 @Client.on_message(filters.private & MEDIA & flow)
 async def flow_media(c, m):
-    uid = m.from_user.id; s = st[uid]
+    uid = m.from_user.id; s = st.get(uid)
+    if not s: return
     if s["step"] == "photo" and m.photo:
         s["d"]["photo"] = m.photo.file_id
         await m.delete()
@@ -105,14 +127,20 @@ async def flow_media(c, m):
     if s["step"] != "bsrc": return
     db = K.CFG["files"]["db"]
     if not db: return await m.reply("❌ Pehle DB channel set karo: /setdb -100xxxxxxxxxx")
-    r = await K.tg("copyMessage", chat_id=db, from_chat_id=uid, message_id=m.id)
-    if not r.get("ok"): return await m.reply(f"❌ DB channel me save nahi hui: {r.get('description')}")
-    s["d"]["_f"].append(r["result"]["message_id"])
-    txt = f"📎 {len(s['d']['_f'])} file(s) save hui. Aur bhejo ya ✅ Done dabao."
-    if s.get("cm"):
-        try: return await s["cm"].edit_text(txt)
-        except Exception: pass
-    s["cm"] = await m.reply(txt)
+    s["pend"] = s.get("pend", 0) + 1            # Telegram delivers quick uploads in parallel: count them so Done can wait
+    try:
+        async with s.setdefault("lock", asyncio.Lock()):     # one copy at a time = files keep the order you sent
+            r = await K.tg("copyMessage", chat_id=db, from_chat_id=uid, message_id=m.id)
+            if not r.get("ok"): return await m.reply(f"❌ DB channel me save nahi hui: {r.get('description')}")
+            files = s["d"].setdefault("_f", [])
+            files.append(r["result"]["message_id"])
+            txt = f"📎 {len(files)} file(s) save hui. Aur bhejo ya ✅ Done dabao."
+            if s.get("cm"):
+                try: return await s["cm"].edit_text(txt)
+                except Exception: pass
+            s["cm"] = await m.reply(txt)
+    finally:
+        s["pend"] -= 1
 
 async def finish(uid):
     s = st.pop(uid); d = s["d"]
@@ -152,7 +180,7 @@ def btn_list(s, prefix, extra=None):
     if extra: rows.insert(0, extra)
     return IK(rows + [[B("⬅️ Back", "m:" + k)]])
 
-@Client.on_callback_query(filters.regex(r"^(adm|add|mng|m:|lk:|del:|dy:|ab:|rb:|rbx:|cl:|clx:|cmp:|so:|ue:|pf:|lg:|stt:|more$|done$)"))
+@Client.on_callback_query(filters.regex(r"^(adm|add|mng|bt:|m:|lk:|del:|dy:|ab:|rb:|rbx:|cl:|clx:|cmp:|so:|ue:|pf:|lg:|stt:|more$|done$)"))
 async def cb(c, q):
     uid, d, m = q.from_user.id, q.data, q.message
     if uid != C.OWNER_ID: return await q.answer("Admin only", show_alert=True)
@@ -211,5 +239,6 @@ async def cb(c, q):
         sd["status"] = d[4:]
         if d[4:] == "completed": sd["released"] = sd["total"]
         await go(uid, "released" if d[4:] == "ongoing" else "desc")
+    elif d.startswith("bt:"): await go(uid, "bsrc" if d[3:] == "file" else "burl")
     elif d == "more": await go(uid, "bname")
     elif d == "done": await finish(uid)

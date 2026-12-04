@@ -1,6 +1,7 @@
 from pyrogram import Client, filters
 from pyrogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
-from core import S, flow, find, keep, names, send_story, story_kb, sr
+import time
+from core import PENDING, S, flow, find, keep, log, names, send_story, story_kb, sr
 
 CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb"]
 NAV = ("◀️", "▶️", "❌")
@@ -17,6 +18,7 @@ def search_kb(uid):
 @Client.on_message(filters.private & filters.text & ~filters.command(CMDS) & ~flow)
 async def pm_search(c, m):
     uid, t = m.from_user.id, m.text.strip()
+    if PENDING.get(uid, 0) > time.time() or (t not in NAV and t.startswith(("🎉", "🔐", "📥", "⏳", "✅", "❌", "📎"))): return   # verification running / bot-style text
     r = sr.get(uid)
     if r and t in NAV:
         if t == "❌":
@@ -26,7 +28,9 @@ async def pm_search(c, m):
     code = next((k for k, v in (await names()).items() if v == t), None)   # tapped a result button
     if code: return await send_story(m, code, auto=True)
     res = await find(t, 30, 70)
-    if not res: return await m.reply("❌ Koi story nahi mili.")
+    if not res:
+        await log(f"#search_miss\n👤 {uid}\n💬 {t[:120]}")
+        return await m.reply("❌ Koi story nahi mili.")
     if len(res) == 1: return await send_story(m, res[0][2], auto=True)
     sr[uid] = {"n": [x[0] for x in res], "p": 0}
     keep(await m.reply(f"🔎 {len(res)} result mile", reply_markup=search_kb(uid)))

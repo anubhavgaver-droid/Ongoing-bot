@@ -28,8 +28,10 @@ async def ask_verify(uid, code, idx):
                                  parse_mode=ParseMode.HTML,
                                  reply_markup=IK([[B("✅ Verify Now", w=f"{C.BASE_URL}/ad?t={tok}")]]))
     await K.schedule_after(uid, m.id, 600)
+    K.PENDING[uid] = time.time() + 180
 
 async def deliver(uid, code, idx):
+    K.PENDING.pop(uid, None)
     s = await S.find_one({"_id": code}); f = CFG["files"]
     if not f["db"]: return await K.bot.send_message(uid, "❌ DB channel set nahi hai. Admin se contact karo.")
     ids = []
