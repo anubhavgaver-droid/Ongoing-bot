@@ -13,6 +13,7 @@ S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
 VER, ST = db.verify, db.stats       # verification tokens, daily stats
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
+PENDING = {}                    # uid -> until when a verification is running (private search pauses)
 CACHE = {}                      # short-lived API cache
 CFG = {"autodel": 24,           # hours after which search results are deleted (0 = off)
        "ads": {"on": False, "mode": "every", "n": 3, "steps": 1, "time": 60, "zone": ""},
@@ -44,10 +45,11 @@ def cap(s):
             f"📊 <b>Status:</b> {state}\n🎞 <b>Episodes:</b> {s['released']}/{s['total']}\n\n📖 <i>{h(d)}</i>")
 
 def story_kb(s, page=0, all_=False):
-    if s["status"] == "completed" and s.get("complete_url"):
+    ok = lambda u: str(u).startswith(("http://", "https://", "tg://"))
+    if s["status"] == "completed" and ok(s.get("complete_url", "")):
         rows = [[B("🎧 Click here to listen complete story", u=s["complete_url"])]]
     else:
-        bs = list(enumerate(s["buttons"]))[::-1]          # bot only: latest episode on top
+        bs = [x for x in enumerate(s["buttons"]) if "u" not in x[1] or ok(x[1]["u"])][::-1]   # bot only: latest on top
         sl = bs[:95] if all_ else bs[page * 10:page * 10 + 10]
         rows = [[B(b["t"], u=b["u"]) if "u" in b else B(b["t"], f"gf:{s['_id']}:{i}")] for i, b in sl]
         if not all_:
