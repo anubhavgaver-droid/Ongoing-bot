@@ -17,7 +17,8 @@ PENDING = {}                    # uid -> until when a verification is running (p
 CACHE = {}                      # short-lived API cache
 CFG = {"autodel": 24,           # hours after which search results are deleted (0 = off)
        "ads": {"on": False, "mode": "every", "n": 3, "steps": 1, "time": 60, "zone": ""},
-       "files": {"db": 0, "protect": False, "ttl": 30}}   # DB channel id, protect content, delete-after minutes
+       "files": {"db": 0, "protect": False, "ttl": 30},
+       "autorefresh": True}                       # edit old group/channel posts automatically when a story changes   # DB channel id, protect content, delete-after minutes
 
 async def save_cfg(key): await SET.update_one({"_id": key}, {"$set": {"v": CFG[key]}}, upsert=True)
 LOG = {"chat": None}            # log channel id (kept in memory = no DB hit per log)
@@ -101,6 +102,7 @@ async def init():
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
     await VER.create_index("at", expireAfterSeconds=86400)
+    x = await SET.find_one({"_id": "autorefresh"}); CFG["autorefresh"] = x["v"] if x else True
 
 async def targets():
     x = await SET.find_one({"_id": "targets"}); return (x or {}).get("list", [])
@@ -191,14 +193,59 @@ def notice(s, kind):
     if kind != "new" and s["buttons"]: L.append(f"🆕 <b>Latest:</b> {h(s['buttons'][-1]['t'])}")
     return "\n".join(L + ["", f"📖 <i>{h(d)}</i>"])
 
+def _kb(code):
+    b, a = links(code)
+    return {"inline_keyboard": [[{"text": "📱 Open in Mini App", "url": a}], [{"text": "🤖 Open in Bot", "url": b}]]}
+
+async def _edit(s, p, kb):
+    """Edit one old post in place. Returns 'ok', 'gone' (post deleted) or 'fail:<reason>'."""
+    k = p["kind"] if len(s["buttons"]) == p["n"] else "update"
+    r = await tg("editMessageCaption", chat_id=p["c"], message_id=p["m"], caption=notice(s, k),
+                 parse_mode="HTML", reply_markup=kb)
+    d = str(r.get("description", "")).lower()
+    if r.get("ok") or "not modified" in d:
+        p["kind"], p["n"] = k, len(s["buttons"]); return "ok"
+    if r.get("error_code") == 429:
+        await asyncio.sleep(r.get("parameters", {}).get("retry_after", 3)); return await _edit(s, p, kb)
+    return "gone" if ("not found" in d or "can't be edited" in d) else "fail:" + d
+
+async def refresh_posts(code):
+    """Refresh every group/channel post of this story with the latest details. Returns (ok, failed, removed)."""
+    s = await S.find_one({"_id": code})
+    if not s or not s.get("posts"): return 0, 0, 0
+    kb = _kb(code); ok = fail = gone = 0; keepers = []
+    for p in s["posts"]:
+        r = await _edit(s, p, kb)
+        if r == "ok": ok += 1; keepers.append(p)
+        elif r == "gone": gone += 1
+        else: fail += 1; keepers.append(p)
+        await asyncio.sleep(0.4)
+    await S.update_one({"_id": code}, {"$set": {"posts": keepers}})
+    return ok, fail, gone
+
+_deb = {}
+def touch(code):
+    """Story changed: refresh its old posts shortly after (several quick edits = one refresh)."""
+    if not CFG["autorefresh"]: return
+    h = _deb.pop(code, None)
+    if h: h.cancel()
+    _deb[code] = asyncio.get_event_loop().call_later(5, lambda: asyncio.ensure_future(refresh_posts(code)))
+
 async def notify(code, kind, tgs):
-    s = await S.find_one({"_id": code}); b, a = links(code)
-    kb = {"inline_keyboard": [[{"text": "📱 Open in Mini App", "url": a}], [{"text": "🤖 Open in Bot", "url": b}]]}
+    """Post to the chosen chats. Where this story is already posted, the OLD post is refreshed instead of sending a new one."""
+    s = await S.find_one({"_id": code}); kb = _kb(code)
+    posts = s.get("posts", []); by = {p["c"]: p for p in posts}
     async def one(t):
-        r = await tg("sendPhoto", chat_id=t["id"], photo=s["photo"], caption=notice(s, kind),
-                     parse_mode="HTML", reply_markup=kb)
+        p = by.get(t["id"])
+        if p:
+            r = await _edit(s, p, kb)
+            if r == "ok": return t, True, None
+            if r != "gone": return t, False, r[5:]
+            posts.remove(p)                                 # old post was deleted: send a fresh one
+        r = await tg("sendPhoto", chat_id=t["id"], photo=s["photo"], caption=notice(s, kind), parse_mode="HTML", reply_markup=kb)
+        if r.get("ok"): posts.append({"c": t["id"], "m": r["result"]["message_id"], "kind": kind, "n": len(s["buttons"])})
         return t, bool(r.get("ok")), r.get("description")
     res = await asyncio.gather(*[one(t) for t in tgs])
-    await S.update_one({"_id": code}, {"$set": {"notified": True}})
-    await log(f"#notification\n📖 {s['name']}\n📤 {sum(1 for x in res if x[1])}/{len(res)} chats me gayi")
+    await S.update_one({"_id": code}, {"$set": {"notified": True, "posts": posts}})
+    await log(f"#notification\n📖 {s['name']}\n📤 {sum(1 for x in res if x[1])}/{len(res)} chats")
     return res
