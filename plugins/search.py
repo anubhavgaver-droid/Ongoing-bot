@@ -3,7 +3,7 @@ from pyrogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRem
 import time
 from core import PENDING, S, flow, find, keep, log, names, send_story, story_kb, sr
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh"]
 NAV = ("◀️", "▶️", "❌")
 
 def search_kb(uid):

@@ -13,7 +13,7 @@ def fix_url(t):
     if t.startswith(("t.me/", "telegram.me/")): t = "https://" + t
     return t if t.startswith(("http://", "https://", "tg://")) and " " not in t else None
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh"]
 HINT = "\n\n❌ Rokne ke liye /cancel"
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
 ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🎯 Monetag Ads", "mt:menu")],
@@ -51,6 +51,7 @@ async def go(uid, step):
     else: await ask(uid, Q[step] + HINT)
 
 async def fin(uid, text, code):
+    K.touch(code)
     s = st.pop(uid)
     try: await s["msg"].delete()
     except Exception: pass
@@ -159,7 +160,7 @@ async def finish(uid):
     await K.bot.send_message(uid, f"✅ Story save ho gayi!\n\n🤖 Bot link:\n{b}\n\n📱 Mini App link:\n{a}",
                              disable_web_page_preview=True,
                              reply_markup=IK([[B("⬅️ Story Menu", "m:" + code)]]))
-    bust()
+    bust(); K.touch(code)
     await open_picker(uid, code, "update" if s.get("code") else "new")
 
 async def story_menu(m, code):
@@ -169,10 +170,10 @@ async def story_menu(m, code):
     kb = IK([[B("➕ Add Button", "ab:" + code), B("➖ Remove Button", "rb:" + code)],
              [B("🔗 Change Link", "cl:" + code), stt],
              [B("📡 Update Episodes", "ue:" + code), B("📎 Share Links", "lk:" + code)],
-             [B("📢 Send Notification", "nf:" + code)],
+             [B("📢 Send Notification", "nf:" + code), B("🔄 Refresh Posts", "rf:" + code)],
              [B("🗑 Delete Story", "del:" + code)], [B("⬅️ Back", "mng")]])
     await m.edit_text(f"📖 {s['name']}\n{s['status'].title()} • {s['released']}/{s['total']} ep • "
-                      f"{len(s['buttons'])} buttons", reply_markup=kb)
+                      f"{len(s['buttons'])} buttons • 📌 {len(s.get('posts', []))} posts", reply_markup=kb)
 
 def btn_list(s, prefix, extra=None):
     k = s["_id"]
@@ -205,7 +206,7 @@ async def cb(c, q):
         return await m.edit_text("🗑 Delete ho gayi.", reply_markup=IK([[B("⬅️ Manage", "mng")]]))
     if d.startswith("so:"):
         await S.update_one({"_id": d[3:]}, {"$set": {"status": "ongoing", "updated": time.time()}})
-        await q.answer("Ongoing kar diya"); return await story_menu(m, d[3:])
+        K.touch(d[3:]); await q.answer("Ongoing kar diya"); return await story_menu(m, d[3:])
     if d.startswith("rb:"):
         s = await S.find_one({"_id": d[3:]})
         if not s["buttons"]: return await q.answer("Is story me koi button nahi hai", show_alert=True)
@@ -214,7 +215,7 @@ async def cb(c, q):
         _, k, i = d.split(":"); s = await S.find_one({"_id": k}); bs = s["buttons"]
         if int(i) < len(bs): bs.pop(int(i))
         await S.update_one({"_id": k}, {"$set": {"buttons": bs, "updated": time.time()}})
-        await q.answer("Button hata diya"); return await story_menu(m, k)
+        K.touch(k); await q.answer("Button hata diya"); return await story_menu(m, k)
     if d.startswith("cl:"):
         s = await S.find_one({"_id": d[3:]})
         extra = [B("🎧 Complete story link", f"clx:{s['_id']}:c")] if s["status"] == "completed" else None
