@@ -6,7 +6,7 @@ from pyrogram.types import ReplyKeyboardRemove
 import config as C
 import core as K
 from plugins.files import on_verify, request
-from core import B, IK, U, S, owner, st, sr, log, send_story
+from core import B, IK, U, S, owner, st, sr, log, send_story, send_parts, keep
 from ui import T, bq, panel, sc
 
 H = ParseMode.HTML
@@ -55,6 +55,9 @@ async def start(c, m):
             _, code, i = arg.split("_"); return await request(u.id, code, int(i))
         if arg.startswith("s_"):
             return await send_story(m, arg[2:])
+        if arg.startswith("ep_"):                      # "Get Episodes" from the Mini App: open the episode keyboard right away
+            s = await S.find_one({"_id": arg[3:]})
+            return keep(await send_parts(m, s)) if s else await m.reply(T("❌ Story not found."))
     except ValueError:                           # broken / edited link
         return await m.reply(T("❌ This link is not valid. Type the story name to search again."))
     await m.reply(await welcome(), parse_mode=H, reply_markup=home_kb(u.id == C.OWNER_ID))
@@ -71,7 +74,7 @@ async def story_list(kind, pg):
     nav = ([B("◀️ Prev", f"ls:{kind}:{pg - 1}")] if pg else []) + ([B("Next ▶️", f"ls:{kind}:{pg + 1}")] if (pg + 1) * LIST_PER < n else [])
     return panel(TITLES[kind], T("Total: <b>{n}</b>", n=n), T("Choose a story below 👇")), IK(rows + ([nav] if nav else []) + [[B("⬅️ Back", "home")]])
 
-@Client.on_callback_query(filters.regex(r"^(feat|about|home|how|ls:|st:)"))
+@Client.on_callback_query(filters.regex(r"^(feat|about|home|how|ls:|st:|ge:)"))
 async def pages(c, q):
     d, back = q.data, IK([[B("⬅️ Back", "home")]])
     if d == "home":
@@ -79,6 +82,10 @@ async def pages(c, q):
     if d.startswith("ls:"):
         _, kind, pg = d.split(":")
         txt, kb = await story_list(kind, int(pg)); return await q.message.edit_text(txt, parse_mode=H, reply_markup=kb)
+    if d.startswith("ge:"):                                # "Get Episodes" button under the story card
+        s = await S.find_one({"_id": d[3:]})
+        if not s: return await q.answer(T("Story not found"), show_alert=True)
+        await q.answer(); return keep(await send_parts(q.message, s))
     if d.startswith("st:"):
         await q.answer(); return await send_story(q.message, d[3:], auto=True, user=q.from_user)
     if d == "how":

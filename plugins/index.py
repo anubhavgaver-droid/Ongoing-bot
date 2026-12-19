@@ -19,8 +19,8 @@ SEPR = r"\s*(?:to|-|–|—)\s*"
 HDR = re.compile(r"^(.+?)\s+(?:ep|episode)\.?\s*(\d+(?:" + SEPR + r"\d+)?)\s*$", re.I)
 
 async def tell(text, code=None):
-    kw = {"reply_markup": {"inline_keyboard": [[{"text": sc("📢 Send Notification"), "callback_data": "nf:" + code},
-                                                {"text": sc("📖 Story Menu"), "callback_data": "m:" + code}]]}} if code else {}
+    kw = {"reply_markup": {"inline_keyboard": [[{"text": sc("📢 Send Notification"), "style": "success", "callback_data": "nf:" + code},
+                                                {"text": sc("📖 Story Menu"), "style": "primary", "callback_data": "m:" + code}]]}} if code else {}
     await K.tg("sendMessage", chat_id=C.OWNER_ID, text=text, parse_mode="HTML", **kw)
 
 async def collect(lo, hi):
