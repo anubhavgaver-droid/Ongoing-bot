@@ -4,7 +4,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ReturnDocument
 from pyrogram import filters
 from pyrogram.enums import ParseMode
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
 from rapidfuzz import fuzz, process, utils
 import config as C
 
@@ -13,12 +13,13 @@ S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
 VER, ST = db.verify, db.stats       # verification tokens, daily stats
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
+KB = {}                         # uid -> parts keyboard state
 PENDING = {}                    # uid -> until when a verification is running (private search pauses)
 CACHE = {}                      # short-lived API cache
 CFG = {"autodel": 24,           # hours after which search results are deleted (0 = off)
-       "ads": {"on": False, "mode": "every", "n": 3, "steps": 1, "time": 60, "zone": ""},
-       "files": {"db": 0, "protect": False, "ttl": 30},
-       "autorefresh": True}                       # edit old group/channel posts automatically when a story changes   # DB channel id, protect content, delete-after minutes
+       "verify": {"on": False, "domain": "", "key": "", "steps": 1, "hours": 24, "tut": ""},   # shortener token verification
+       "files": {"db": 0, "protect": False, "ttl": 30},     # DB/index channel id, protect content, delete-after minutes
+       "autorefresh": True}                                  # edit old group/channel posts when a story changes
 
 async def save_cfg(key): await SET.update_one({"_id": key}, {"$set": {"v": CFG[key]}}, upsert=True)
 LOG = {"chat": None}            # log channel id (kept in memory = no DB hit per log)
@@ -45,26 +46,44 @@ def cap(s):
     return (f"🎧 <b>{h(s['name'])}</b>\n\n📺 <b>Platform:</b> {h(s['platform'])}\n🌐 <b>Language:</b> {h(s['lang'])}\n"
             f"📊 <b>Status:</b> {state}\n🎞 <b>Episodes:</b> {s['released']}/{s['total']}\n\n📖 <i>{h(d)}</i>")
 
-def story_kb(s, page=0, all_=False):
-    ok = lambda u: str(u).startswith(("http://", "https://", "tg://"))
-    if s["status"] == "completed" and ok(s.get("complete_url", "")):
-        rows = [[B("🎧 Click here to listen complete story", u=s["complete_url"])]]
-    else:
-        bs = [x for x in enumerate(s["buttons"]) if "u" not in x[1] or ok(x[1]["u"])][::-1]   # bot only: latest on top
-        sl = bs[:95] if all_ else bs[page * 10:page * 10 + 10]
-        rows = [[B(b["t"], u=b["u"]) if "u" in b else B(b["t"], f"gf:{s['_id']}:{i}")] for i, b in sl]
-        if not all_:
-            nav = []
-            if page > 0: nav.append(B("◀️", f"pg:{s['_id']}:{page - 1}"))
-            if (page + 1) * 10 < len(bs): nav.append(B("▶️", f"pg:{s['_id']}:{page + 1}"))
-            if nav: rows.append(nav)
-            if len(bs) > 10: rows.append([B("📜 View All", f"all:{s['_id']}")])
-    rows.append([B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}")])
-    return IK(rows)
+def story_kb(s):
+    return IK([[B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}")]])
 
 def group_kb(s):
     b, a = links(s["_id"])
     return IK([[B("📱 Open in Mini App", u=a), B("🤖 Open in Bot", u=b)]])
+
+
+# ---------- parts keyboard (custom reply keyboard, 2 x 2 grid, stays until closed) ----------
+NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES, NAV_CLOSE, SEP = "◀️", "▶️", "👁 VIEW ALL", "↩️ PAGES", "❌", " · "
+
+def part_label(s, b): return f"{b['t']}{SEP}{s['name']}"
+
+def parts_text(s, note=None):
+    f = CFG["files"]
+    info = (f"⏳ Delivered files {f['ttl']:g} min baad delete ho jayengi" if f["ttl"] else "⏳ Auto-delete: OFF") + \
+           f"\n🛡 Protection: {'ON (forward/save band)' if f['protect'] else 'OFF'}"
+    return (f"📂 <b>SELECT FILES</b>\n🎧 <b>{html.escape(s['name'])}</b>\n\n" + (note + "\n\n" if note else "") +
+            f"Which part would you like to receive?\nPlease use the keyboard options below.\n\n{info}")
+
+def parts_markup(s, page=0, all_=False):
+    items = list(enumerate(s["buttons"]))[::-1]                      # latest part first
+    sl = items[:90] if all_ else items[page * 10:page * 10 + 10]     # 10 per page
+    btns = [KeyboardButton(part_label(s, b)) for _, b in sl]
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    if not all_ and len(items) > 10:
+        rows.append([KeyboardButton(NAV_ALL)])
+        nav = ([KeyboardButton(NAV_PREV)] if page > 0 else []) + ([KeyboardButton(NAV_NEXT)] if (page + 1) * 10 < len(items) else [])
+        if nav: rows.append(nav)
+    if all_: rows.append([KeyboardButton(NAV_PAGES)])
+    rows.append([KeyboardButton(NAV_CLOSE)])
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+
+async def send_parts(m, s, page=0, all_=False, note=None):
+    uid = m.chat.id; sr.pop(uid, None)
+    if not s["buttons"]: return await m.reply("📭 Abhi is story ka koi part available nahi hai.")
+    KB[uid] = {"code": s["_id"], "page": page, "all": all_}
+    return await m.reply(parts_text(s, note), parse_mode=ParseMode.HTML, reply_markup=parts_markup(s, page, all_))
 
 
 # ---------- fuzzy search ----------
@@ -91,6 +110,12 @@ async def tg(method, **kw):
     async with _http.post(f"https://api.telegram.org/bot{C.BOT_TOKEN}/{method}", json=kw) as r:
         return await r.json()
 
+async def http_get(url, params=None):
+    global _http
+    if _http is None or _http.closed: _http = aiohttp.ClientSession()
+    async with _http.get(url, params=params, timeout=aiohttp.ClientTimeout(total=15)) as r:
+        return await r.text()
+
 async def tgsend(chat, text): return await tg("sendMessage", chat_id=chat, text=text[:4000], disable_web_page_preview=True)
 
 async def init():
@@ -98,7 +123,7 @@ async def init():
     await DEL.create_index("at")
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
     x = await SET.find_one({"_id": "autodel"}); CFG["autodel"] = x.get("h", 24) if x else 24
-    for k in ("ads", "files"):
+    for k in ("verify", "files"):
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
     await VER.create_index("at", expireAfterSeconds=86400)
@@ -137,16 +162,24 @@ async def schedule_after(chat, msg, secs):
 
 def keep(msg): asyncio.create_task(_schedule(msg.chat.id, msg.id))
 
+async def schedule_regen(chat, code, idx, secs):
+    await DEL.insert_one({"chat": chat, "msg": 0, "at": time.time() + secs, "regen": {"code": code, "idx": idx}})
+
 async def sweeper():
     while True:
         try:
             due = [x async for x in DEL.find({"at": {"$lte": time.time()}}).limit(100)]
             done = []
             for x in due:
-                r = await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
+                if x.get("regen"):
+                    g = x["regen"]
+                    r = await tg("sendMessage", chat_id=x["chat"], text="🗑 Aapki file(s) delete ho gayi.\n\nDobara chahiye? Regenerate dabao.",
+                                 reply_markup={"inline_keyboard": [[{"text": "♻️ Regenerate", "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
+                else:
+                    r = await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
                 if r.get("error_code") == 429:
                     await asyncio.sleep(r.get("parameters", {}).get("retry_after", 5)); break
-                done.append(x["_id"])           # deleted, or already gone / not allowed: either way stop retrying
+                done.append(x["_id"])           # done, or already gone / not allowed: either way stop retrying
             if done: await DEL.delete_many({"_id": {"$in": done}})
         except Exception: logging.exception("sweeper")
         await asyncio.sleep(60)
@@ -177,6 +210,9 @@ async def send_story(m, code, group=False, auto=False):
     x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
                             reply_markup=group_kb(s) if group else story_kb(s))
     if auto: keep(x)
+    if not group:
+        y = await send_parts(m, s)
+        if auto and y: keep(y)
     if m.from_user:        # anonymous admins / channel posts in groups have no user to count
         asyncio.create_task(track(m.from_user, s, f"group {m.chat.title}" if group else "bot"))
 
