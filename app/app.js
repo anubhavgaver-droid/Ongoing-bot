@@ -14,12 +14,12 @@ const T = {
     none: "No stories yet", search: "Search stories…", nf: "Nothing found", ongoing: "Ongoing", done: "Completed", ep: "ep",
     home: "Home", explore: "Explore", profile: "Profile", theme: "Theme", lang: "Language", joined: "Joined",
     share: "Share this Mini App", shareS: "Share story", listen: "Click here to listen complete story",
-    err: "Something went wrong", retry: "Retry", views: "views", dark: "Dark", light: "Light", pink: "Pink" },
+    more: "Load more", err: "Something went wrong", retry: "Retry", views: "views", dark: "Dark", light: "Light", pink: "Pink" },
   hi: { hi: "नमस्ते", sub: "आज क्या सुनना है?", latest: "नई कहानी", trend: "ट्रेंडिंग", fresh: "नई और जारी कहानियाँ",
     none: "अभी कोई कहानी नहीं है", search: "कहानी खोजें…", nf: "कुछ नहीं मिला", ongoing: "जारी", done: "पूरी", ep: "एपिसोड",
     home: "होम", explore: "खोजें", profile: "प्रोफ़ाइल", theme: "थीम", lang: "भाषा", joined: "जुड़े",
     share: "Mini App शेयर करें", shareS: "कहानी शेयर करें", listen: "पूरी कहानी सुनने के लिए यहाँ क्लिक करें",
-    err: "कुछ गड़बड़ हो गई", retry: "फिर कोशिश करें", views: "व्यूज़", dark: "डार्क", light: "लाइट", pink: "पिंक" }
+    more: "और दिखाएँ", err: "कुछ गड़बड़ हो गई", retry: "फिर कोशिश करें", views: "व्यूज़", dark: "डार्क", light: "लाइट", pink: "पिंक" }
 };
 let L = "en", me = {}, tab = "home", timer;
 try { L = localStorage.getItem("lang") || "en"; } catch (e) {}
@@ -55,11 +55,15 @@ async function home() {
     <h2>${t("fresh")}</h2>${latest.map(row).join("")}`;
 }
 
-async function explore(q = "") {
+async function explore(q = "", skip = 0) {
   if (!$("#q")) $("#view").innerHTML = `<input class=s id=q placeholder="${t("search")}" oninput="clearTimeout(timer);timer=setTimeout(()=>explore(this.value),300)"><div id=res></div>`;
-  $("#res").innerHTML = skeleton;
-  const l = await api("stories?sort=new&q=" + encodeURIComponent(q));
-  $("#res").innerHTML = l.length ? l.map(row).join("") : `<h2>${t("nf")}</h2>`;
+  const res = $("#res");
+  if (!skip) res.innerHTML = skeleton;
+  const l = await api(`stories?sort=new&skip=${skip}&q=` + encodeURIComponent(q));
+  const html = l.map(row).join("");
+  if (!skip) res.innerHTML = l.length ? html : `<h2>${t("nf")}</h2>`;
+  else { const old = res.querySelector(".more"); if (old) old.remove(); res.insertAdjacentHTML("beforeend", html); }
+  if (!q && l.length === 50) res.insertAdjacentHTML("beforeend", `<button class="go more" style="width:calc(100% - 32px);margin:8px 16px" onclick="explore('', ${skip + 50})">${t("more")}</button>`);
 }
 
 function profile() {
