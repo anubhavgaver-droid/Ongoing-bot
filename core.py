@@ -7,6 +7,7 @@ from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
 from rapidfuzz import fuzz, process, utils
 import config as C
+from ui import sc, T, bq, panel
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
 S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
@@ -67,8 +68,9 @@ async def _owner(_, __, m): return bool(m.from_user) and m.from_user.id == C.OWN
 flow, owner = filters.create(_flow), filters.create(_owner)
 
 
-def B(t, d=None, u=None, w=None):
-    return InlineKeyboardButton(t, callback_data=d, url=u, web_app=WebAppInfo(url=w) if w else None)
+def B(t, d=None, u=None, w=None, raw=False):
+    """inline button; label is shown in small caps unless raw=True (story / part names stay as they are)"""
+    return InlineKeyboardButton(t if raw else sc(t), callback_data=d, url=u, web_app=WebAppInfo(url=w) if w else None)
 
 def IK(rows): return InlineKeyboardMarkup(rows)
 
@@ -80,8 +82,9 @@ def cap(s):
     h = html.escape
     state = "✅ Completed" if s["status"] == "completed" else "🔄 Ongoing"
     d = s["desc"] if len(s["desc"]) < 600 else s["desc"][:600] + "…"
-    return (f"🎧 <b>{h(s['name'])}</b>\n\n📺 <b>Platform:</b> {h(s['platform'])}\n🌐 <b>Language:</b> {h(s['lang'])}\n"
-            f"📊 <b>Status:</b> {state}\n🎞 <b>Episodes:</b> {s['released']}/{s['total']}\n\n📖 <i>{h(d)}</i>")
+    info = T("📺 <b>Platform:</b> {p}\n🌐 <b>Language:</b> {l}\n📊 <b>Status:</b> {st}\n🎞 <b>Episodes:</b> {r}/{t}",
+             p=h(s["platform"]), l=h(s["lang"]), st=sc(state), r=s["released"], t=s["total"])
+    return f"🎧 <b>{h(s['name'])}</b>\n\n{bq(info)}\n\n{bq('📖 ' + h(d), True)}"
 
 def story_kb(s):
     return IK([[B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}")]])
@@ -101,10 +104,10 @@ def n_pages(s, all_=False): return max(1, -(-len(s["buttons"]) // (PER_ALL if al
 
 def parts_text(s, note=None):
     f = CFG["files"]
-    info = (f"⏳ Files <b>{fmt_dur(f['ttl_s'])}</b> baad delete ho jayengi" if f["ttl_s"] else "⏳ Auto-delete: <b>OFF</b>") + \
-           f"\n🛡 Protection: <b>{'ON (forward/save band)' if f['protect'] else 'OFF'}</b>"
-    return (f"📂 <b>SELECT FILES</b>\n🎧 <b>{html.escape(s['name'])}</b>\n\n" + (note + "\n\n" if note else "") +
-            f"Kaun sa part chahiye? Neeche keyboard se chuno.\n\n{info}")
+    life = T("⏳ Files auto-delete after <b>{t}</b>", t=fmt_dur(f["ttl_s"])) if f["ttl_s"] else T("⏳ Auto-delete: <b>off</b>")
+    prot = T("🛡 Protection: <b>{p}</b>", p=sc("ON" if f["protect"] else "OFF"))
+    body = T("Choose the part you want from the keyboard below.") + f"\n\n{life}\n{prot}"
+    return (f"📂 <b>{sc('Select Files')}</b>\n🎧 <b>{html.escape(s['name'])}</b>\n\n" + (note + "\n\n" if note else "") + bq(body))
 
 def parts_markup(s, page=0, all_=False):
     """returns (keyboard, {button text -> part index})"""
@@ -126,11 +129,11 @@ def parts_markup(s, page=0, all_=False):
 
 async def send_parts(m, s, page=0, all_=False, note=None):
     uid = m.chat.id; sr.pop(uid, None)
-    if not s["buttons"]: return await m.reply("📭 Abhi is story ka koi part available nahi hai.")
+    if not s["buttons"]: return await m.reply(T("📭 No parts are available for this story yet."), parse_mode=ParseMode.HTML)
     page = max(0, min(page, n_pages(s, all_) - 1))
     kb, mp = parts_markup(s, page, all_)
     KB[uid] = {"code": s["_id"], "page": page, "all": all_, "map": mp}
-    if note is None and n_pages(s, all_) > 1: note = f"📃 {'All parts' if all_ else 'Page'} {page + 1}/{n_pages(s, all_)}"
+    if note is None and n_pages(s, all_) > 1: note = T("📃 {w} {a}/{b}", w="All Parts" if all_ else "Page", a=page + 1, b=n_pages(s, all_))
     return await m.reply(parts_text(s, note), parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
@@ -242,8 +245,8 @@ async def _sweep_one(x, sem):
         try:
             if x.get("regen"):
                 g = x["regen"]
-                return x["_id"], await tg("sendMessage", chat_id=x["chat"], text="🗑 Aapki file(s) delete ho gayi.\n\nDobara chahiye? Regenerate dabao.",
-                                          reply_markup={"inline_keyboard": [[{"text": "♻️ Regenerate", "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
+                return x["_id"], await tg("sendMessage", chat_id=x["chat"], text=panel("🗑 Files Deleted", T("Your files were removed automatically.\nTap below if you need them again."), "", False), parse_mode="HTML",
+                                          reply_markup={"inline_keyboard": [[{"text": sc("♻️ Regenerate"), "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
             return x["_id"], await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
         except Exception:
             return x["_id"], {"error_code": 599}              # network problem: try again next round
@@ -279,7 +282,7 @@ async def track(u, s, where):
             {"$inc": {"views": 1}, "$setOnInsert": {"theme": "dark", "joined": time.time()}},
             upsert=True, return_document=ReturnDocument.AFTER)
         await log(f"#story_view\n👤 {u.first_name} ({u.id})\n📖 {s['name']}\n"
-                  f"🔁 Is story ko: {v['n']} baar\n👁 Us user ke total views: {t['views']}\n📍 {where}")
+                  f"🔁 Opened this story: {v['n']} time(s)\n👁 User's total views: {t['views']}\n📍 {where}")
     except Exception: logging.exception("track")
 
 async def _bump(code): await S.update_one({"_id": code}, {"$inc": {"views": 1}})
@@ -287,7 +290,7 @@ async def _bump(code): await S.update_one({"_id": code}, {"$inc": {"views": 1}})
 async def send_story(m, code, group=False, auto=False, user=None):
     s = await S.find_one({"_id": code})
     if not s:
-        if not group: await m.reply("❌ Story nahi mili.")
+        if not group: await m.reply(T("❌ Story not found."), parse_mode=ParseMode.HTML)
         return
     bg(_bump(code))
     x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
@@ -304,18 +307,17 @@ async def send_story(m, code, group=False, auto=False, user=None):
 # ---------- notifications to groups / channels ----------
 def notice(s, kind):
     h = html.escape
-    state = "🏁 Story complete!" if s["status"] == "completed" else "🔄 Ongoing"
+    state = "🏁 Story Complete!" if s["status"] == "completed" else "🔄 Ongoing"
     d = s["desc"] if len(s["desc"]) < 450 else s["desc"][:450] + "…"
-    L = ["🆕 <b>New Story Added!</b>" if kind == "new" else "🔔 <b>New Update!</b>", "",
-         f"🎧 <b>{h(s['name'])}</b>", "",
-         f"📺 <b>Platform:</b> {h(s['platform'])}", f"🌐 <b>Language:</b> {h(s['lang'])}",
-         f"📊 <b>Status:</b> {state}", f"🎞 <b>Episodes:</b> {s['released']}/{s['total']}"]
-    if kind != "new" and s["buttons"]: L.append(f"🆕 <b>Latest:</b> {h(s['buttons'][-1]['t'])}")
-    return "\n".join(L + ["", f"📖 <i>{h(d)}</i>"])
+    L = [T("📺 <b>Platform:</b> {p}", p=h(s["platform"])), T("🌐 <b>Language:</b> {l}", l=h(s["lang"])),
+         T("📊 <b>Status:</b> {s}", s=sc(state)), T("🎞 <b>Episodes:</b> {r}/{t}", r=s["released"], t=s["total"])]
+    if kind != "new" and s["buttons"]: L.append(T("🆕 <b>Latest:</b> {x}", x=h(s["buttons"][-1]["t"])))
+    head = sc("🆕 New Story Added!" if kind == "new" else "🔔 New Update!")
+    return f"<b>{head}</b>\n\n🎧 <b>{h(s['name'])}</b>\n\n{bq(chr(10).join(L))}\n\n{bq('📖 ' + h(d), True)}"
 
 def _kb(code):
     b, a = links(code)
-    return {"inline_keyboard": [[{"text": "📱 Open in Mini App", "url": a}], [{"text": "🤖 Open in Bot", "url": b}]]}
+    return {"inline_keyboard": [[{"text": sc("📱 Open in Mini App"), "url": a}], [{"text": sc("🤖 Open in Bot"), "url": b}]]}
 
 async def _edit(s, p, kb):
     """Edit one old post in place. Returns 'ok', 'gone' (post deleted) or 'fail:<reason>'."""
@@ -367,5 +369,5 @@ async def notify(code, kind, tgs):
         return t, bool(r.get("ok")), r.get("description")
     res = await asyncio.gather(*[one(t) for t in tgs])
     await S.update_one({"_id": code}, {"$set": {"notified": True, "posts": posts}})
-    await log(f"#notification\n📖 {s['name']}\n📤 {sum(1 for x in res if x[1])}/{len(res)} chats")
+    await log(f"#notification\n📖 {s['name']}\n📤 Sent to {sum(1 for x in res if x[1])}/{len(res)} chats")
     return res

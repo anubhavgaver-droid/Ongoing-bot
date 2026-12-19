@@ -7,12 +7,13 @@ loop = asyncio.new_event_loop(); asyncio.set_event_loop(loop)   # uvloop does no
 import logging
 from aiohttp import web
 from pyrogram import Client, idle
+from pyrogram.enums import ParseMode
 import config as C, core
 from server import make_app
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger().addHandler(core.LogH())
-bot = Client("storybot", C.API_ID, C.API_HASH, bot_token=C.BOT_TOKEN, in_memory=True,
+bot = Client("storybot", C.API_ID, C.API_HASH, bot_token=C.BOT_TOKEN, in_memory=True, parse_mode=ParseMode.HTML,
              plugins=dict(root="plugins"))
 core.bot = bot
 
