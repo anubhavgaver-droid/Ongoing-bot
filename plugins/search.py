@@ -1,4 +1,4 @@
-import time
+import asyncio, time
 from pyrogram import Client, filters
 from pyrogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 import core as K
@@ -7,6 +7,7 @@ from core import (KB, NAV_ALL, NAV_CLOSE, NAV_NEXT, NAV_PAGES, NAV_PREV, PENDING
 from plugins.files import request
 
 CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh"]
+GC = {}         # (group, story) -> last time the card was sent
 BOT_TEXT = ("🎉", "🔐", "📥", "⏳", "✅", "❌", "📎", "🗑")       # texts that look like bot messages are never searched
 
 def search_kb(uid):
@@ -26,27 +27,32 @@ async def pm_search(c, m):
     if t == NAV_CLOSE:
         KB.pop(uid, None); sr.pop(uid, None)
         return await m.reply("Closed.", reply_markup=ReplyKeyboardRemove())
-    k = KB.get(uid)                                              # ---- parts keyboard navigation
-    if k and t in (NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES):
-        s = await S.find_one({"_id": k["code"]})
-        if not s: KB.pop(uid, None); return
-        if t == NAV_ALL: k["all"] = True
-        elif t == NAV_PAGES: k["all"] = False; k["page"] = 0
-        else: k["page"] += 1 if t == NAV_NEXT else -1
-        pages = max(1, -(-len(s["buttons"]) // 10))
-        note = "📃 All parts" if k["all"] else f"📃 Page {k['page'] + 1}/{pages}"
-        return keep(await send_parts(m, s, k["page"], k["all"], note))
-    r = sr.get(uid)                                              # ---- search-result keyboard navigation
-    if r and t in (NAV_PREV, NAV_NEXT):
-        r["p"] += 1 if t == NAV_NEXT else -1
-        return keep(await m.reply(f"Page {r['p'] + 1}", reply_markup=search_kb(uid)))
+    k, r = KB.get(uid), sr.get(uid)
+    if t in (NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES):
+        if k:                                                    # ---- parts keyboard navigation
+            s = await S.find_one({"_id": k["code"]})
+            if not s: KB.pop(uid, None); return await m.reply("❌ Story nahi mili.", reply_markup=ReplyKeyboardRemove())
+            if t == NAV_ALL: k["all"], k["page"] = True, 0
+            elif t == NAV_PAGES: k["all"], k["page"] = False, 0
+            else: k["page"] += 1 if t == NAV_NEXT else -1
+            k["page"] = max(0, min(k["page"], K.n_pages(s, k["all"]) - 1))
+            return keep(await send_parts(m, s, k["page"], k["all"]))
+        if r and t in (NAV_PREV, NAV_NEXT):                      # ---- search-result keyboard navigation
+            r["p"] = max(0, r["p"] + (1 if t == NAV_NEXT else -1))
+            return keep(await m.reply(f"Page {r['p'] + 1}", reply_markup=search_kb(uid)))
+        return await m.reply("⌛ Ye keyboard purana ho gaya. Story ka naam dobara likho.", reply_markup=ReplyKeyboardRemove())
     if SEP in t:                                                 # ---- a part was tapped: "EP 1 to 10 · Story name"
-        label, name = t.rsplit(SEP, 1)
-        code = next((k_ for k_, v in (await names()).items() if v == name), None)
-        if code:
-            s = await S.find_one({"_id": code})
-            for i, b in enumerate(s["buttons"]):
-                if b["t"] == label: return await request(uid, code, i)
+        code = idx = None
+        if k and t in k.get("map", {}): code, idx = k["code"], k["map"][t]          # exact part from the keyboard we sent
+        else:                                                    # keyboard state lost (restart): find it by name
+            label, name = t.rsplit(SEP, 1)
+            code = next((k_ for k_, v in (await names()).items() if v == name), None)
+            s = code and await S.find_one({"_id": code})
+            idx = next((i for i, b in enumerate(s["buttons"]) if b["t"] == label), None) if s else None
+        if code is not None and idx is not None:
+            K.bg(K.tg("deleteMessage", chat_id=uid, message_id=m.id))         # keep the chat clean: remove the tapped label
+            return await request(uid, code, idx)
+        return await m.reply("❌ Ye part ab available nahi hai. Story dobara kholo.")
     code = next((k_ for k_, v in (await names()).items() if v == t), None)   # tapped a story from the results
     if code: return await send_story(m, code, auto=True)
     res = await find(t, 30, 70)
@@ -54,7 +60,7 @@ async def pm_search(c, m):
         await log(f"#search_miss\n👤 {uid}\n💬 {t[:120]}")
         return await m.reply("❌ Koi story nahi mili.")
     if len(res) == 1: return await send_story(m, res[0][2], auto=True)
-    sr[uid] = {"n": [x[0] for x in res], "p": 0}
+    KB.pop(uid, None); sr[uid] = {"n": [x[0] for x in res], "p": 0}      # new results replace an old parts keyboard
     keep(await m.reply(f"🔎 {len(res)} result mile", reply_markup=search_kb(uid)))
 
 @Client.on_message(filters.group & filters.text & ~filters.command(CMDS))
@@ -62,4 +68,9 @@ async def group_search(c, m):
     t = (m.text or "").strip()
     if not 3 <= len(t) <= 80: return
     res = await find(t, 1, 88)          # strict cutoff so normal chat doesn't trigger it
-    if res: await send_story(m, res[0][2], group=True, auto=True)
+    if not res: return
+    key, now = (m.chat.id, res[0][2]), time.time()
+    if now - GC.get(key, 0) < 60: return                         # same story in the same group: not again within 1 minute
+    if len(GC) > 2000: GC.clear()
+    GC[key] = now
+    await send_story(m, res[0][2], group=True, auto=True)

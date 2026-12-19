@@ -5,7 +5,7 @@ from pyrogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
 import config as C, core as K
 from core import B, IK, S, st, flow, rid, links, bust, log
 from plugins.notify import open_picker
-from plugins.verify import ads_input, ADS_STEPS
+from plugins.verify import admin_input, ADMIN_STEPS
 
 CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh"]
 HINT = "\n\n❌ Rokne ke liye /cancel"
@@ -53,7 +53,7 @@ async def fin(uid, text, code):
 async def flow_text(c, m):
     uid, s = m.from_user.id, st[m.from_user.id]
     d, step, t, code = s["d"], s["step"], m.text.strip(), s.get("code")
-    if step in ADS_STEPS: return await ads_input(m, s)
+    if step in ADMIN_STEPS: return await admin_input(m, s)
     if step in ("total", "released", "ueps") and not t.isdigit(): return await m.reply("Number bhejo.")
     if step == "ueps":
         x = await S.find_one({"_id": code}); n = int(t)
@@ -154,11 +154,13 @@ async def cb(c, q):
     if d == "adm": return await m.reply("⚙️ Admin Panel", reply_markup=ADM)
     if d == "add":
         st[uid] = {"d": {"buttons": []}}; return await go(uid, "platform")
-    if d == "mng":
-        L = [x async for x in S.find(SF, {"name": 1}).sort("updated", -1).limit(50)]
-        if not L: return await m.edit_text("Abhi koi story nahi hai.", reply_markup=IK([[B("⬅️ Back", "adm2")]]))
-        return await m.edit_text("📚 Story chuno:", reply_markup=IK(
-            [[B(x["name"][:40], "m:" + x["_id"])] for x in L] + [[B("⬅️ Back", "adm2")]]))
+    if d.startswith("mng"):                                      # "mng" or "mng:<page>" (20 stories per page, no 50-story limit)
+        pg = int(d.split(":")[1]) if ":" in d else 0; n = await S.count_documents(SF)
+        if not n: return await m.edit_text("Abhi koi story nahi hai.", reply_markup=IK([[B("⬅️ Back", "adm2")]]))
+        L = [x async for x in S.find(SF, {"name": 1}).sort("updated", -1).skip(pg * 20).limit(20)]
+        nav = ([B("◀️ Prev", f"mng:{pg - 1}")] if pg else []) + ([B("Next ▶️", f"mng:{pg + 1}")] if (pg + 1) * 20 < n else [])
+        return await m.edit_text(f"📚 Story chuno ({n} total):", reply_markup=IK(
+            [[B(x["name"][:40], "m:" + x["_id"])] for x in L] + ([nav] if nav else []) + [[B("⬅️ Back", "adm2")]]))
     if d.startswith("m:"): return await story_menu(m, d[2:])
     if d.startswith("lk:"):
         b, a = links(d[3:]); return await m.reply(f"🤖 {b}\n\n📱 {a}", disable_web_page_preview=True)
@@ -174,11 +176,14 @@ async def cb(c, q):
         upd = {"status": "ongoing"} if d.startswith("so:") else {"status": "completed", "released": s["total"]}
         await S.update_one({"_id": k}, {"$set": {**upd, "updated": time.time()}})
         K.touch(k); await q.answer("Ongoing kar diya" if d.startswith("so:") else "Complete kar diya"); return await story_menu(m, k)
-    if d.startswith("rb:"):
-        s = await S.find_one({"_id": d[3:]})
+    if d.startswith("rb:"):                                      # "rb:<code>" or "rb:<code>:<page>" (latest parts first, 30 per page)
+        _, k, *pg = d.split(":"); pg = int(pg[0]) if pg else 0
+        s = await S.find_one({"_id": k})
         if not s["buttons"]: return await q.answer("Is story me koi button nahi hai", show_alert=True)
-        rows = [[B("❌ " + b["t"][:35], f"rbx:{s['_id']}:{i}")] for i, b in enumerate(s["buttons"][:50])]
-        return await m.edit_text("Kaun sa button hatana hai?", reply_markup=IK(rows + [[B("⬅️ Back", "m:" + s["_id"])]]))
+        order = list(range(len(s["buttons"])))[::-1]; sl = order[pg * 30:(pg + 1) * 30]
+        rows = [[B("❌ " + s["buttons"][i]["t"][:35], f"rbx:{k}:{i}")] for i in sl]
+        nav = ([B("◀️ Newer", f"rb:{k}:{pg - 1}")] if pg else []) + ([B("Older ▶️", f"rb:{k}:{pg + 1}")] if (pg + 1) * 30 < len(order) else [])
+        return await m.edit_text(f"Kaun sa button hatana hai? ({len(order)} total)", reply_markup=IK(rows + ([nav] if nav else []) + [[B("⬅️ Back", "m:" + k)]]))
     if d.startswith("rbx:"):
         _, k, i = d.split(":"); s = await S.find_one({"_id": k}); bs = s["buttons"]
         if int(i) < len(bs): bs.pop(int(i))

@@ -1,12 +1,16 @@
-import asyncio, html, re, time
+import asyncio, datetime, html, re, time
 from pyrogram import Client, filters
 import config as C, core as K
 from core import CFG, S, SET
 
 # The DB channel doubles as the INDEX channel:
-#   "Story Name EP 1 to 10"  -> starts a part       (files sent next are collected)
-#   files ...                -> added to that part
+#   "Story Name EP 1 to 10"  -> starts a part
+#   files ...                -> sent together or one by one, any order of arrival
 #   "done"                   -> the button is created on the story automatically
+#
+# Every file posted in the channel is recorded with its message id (K.IDX). When the part is closed the bot takes
+# ALL files whose id lies between the "EP" line and the "done" line. So nothing depends on which update reaches the bot first
+# (that was the old bug: files sent together were pushed while the session was still being created, and some were lost).
 async def _db(_, __, m): return bool(CFG["files"]["db"]) and m.chat.id == CFG["files"]["db"]
 dbchat = filters.create(_db)
 MEDIA = filters.photo | filters.document | filters.video | filters.audio | filters.voice | filters.animation | filters.video_note
@@ -18,11 +22,22 @@ async def tell(text, code=None):
                                                 {"text": "📖 Story Menu", "callback_data": "m:" + code}]]}} if code else {}
     await K.tg("sendMessage", chat_id=C.OWNER_ID, text=text, parse_mode="HTML", **kw)
 
-async def finish():
-    x = await SET.find_one_and_update({"_id": "idx", "v.code": {"$exists": True}}, {"$set": {"v": None}})   # takes the open session
+async def collect(lo, hi):
+    """ids of all files posted between the two messages; waits until no new file has arrived for ~2.5 s (max 40 s)"""
+    last, calm = -1, 0
+    for _ in range(80):
+        n = await K.IDX.count_documents({"_id": {"$gt": lo, "$lt": hi}})
+        calm = calm + 1 if n == last else 0
+        if calm >= 5: break
+        last = n; await asyncio.sleep(0.5)
+    return sorted(x["_id"] async for x in K.IDX.find({"_id": {"$gt": lo, "$lt": hi}}, {"_id": 1}))
+
+async def finish(end_id):
+    x = await SET.find_one_and_update({"_id": "idx", "v.code": {"$exists": True}}, {"$set": {"v": None}})   # takes the open session (only one caller gets it)
     if not x: return
-    v = x["v"]; files = sorted(set(v["files"])); s = await S.find_one({"_id": v["code"]})
+    v = x["v"]; s = await S.find_one({"_id": v["code"]})
     if not s: return
+    files = await collect(v["hid"], end_id)
     if not files: return await tell(f"⚠️ {html.escape(v['label'])}: koi file nahi mili, button nahi bana.")
     for b in s["buttons"]:
         if b["t"].lower() == v["label"].lower() and "f" in b: b["f"] = sorted(set(b["f"]) | set(files)); break
@@ -36,22 +51,20 @@ async def finish():
 @Client.on_message(filters.channel & dbchat & filters.text)
 async def idx_text(c, m):
     t = m.text.strip(); low = t.lower()
-    if low in ("done", "/done"):
-        await asyncio.sleep(2)                                   # let files still being processed arrive
-        return await finish()
+    if low in ("done", "/done"): return await finish(m.id)
     if low in ("cancel", "/cancel"):
         await SET.update_one({"_id": "idx"}, {"$set": {"v": None}}, upsert=True); return await tell("❌ Index session cancel ho gaya.")
     h = HDR.match(t)
     if not h: return
-    await finish()                                               # forgot "done"? the previous part is saved first
-    name, rng = h.group(1).strip(), re.sub(SEPR, " to ", h.group(2), flags=re.I)
+    await finish(m.id)                                           # forgot "done"? the previous part is saved first (files before this line)
+    name, rng = h.group(1).strip(" -–—:|"), re.sub(SEPR, " to ", h.group(2), flags=re.I)
     code = next((k for k, v in (await K.names()).items() if v.casefold() == name.casefold()), None)
     if not code:
         r = await K.find(name, 1, 85); code = r[0][2] if r else None
     if not code: return await tell(f"❌ <b>{html.escape(name)}</b> naam ki story nahi mili. Pehle bot me Add Story karo (⏭ Skip ke saath).")
-    await SET.update_one({"_id": "idx"}, {"$set": {"v": {"code": code, "label": "EP " + rng, "files": []}}}, upsert=True)
-    await tell(f"📥 Index shuru: <b>{html.escape(name)}</b> — EP {rng}\nAb files bhejo, phir <code>done</code> likho.")
+    await SET.update_one({"_id": "idx"}, {"$set": {"v": {"code": code, "label": "EP " + rng, "hid": m.id}}}, upsert=True)
+    await tell(f"📥 Index shuru: <b>{html.escape(name)}</b> — EP {rng}\nAb files bhejo (ek saath ya ek-ek karke), phir <code>done</code> likho.")
 
 @Client.on_message(filters.channel & dbchat & MEDIA)
 async def idx_media(c, m):
-    await SET.update_one({"_id": "idx", "v.code": {"$exists": True}}, {"$push": {"v.files": m.id}})
+    await K.IDX.update_one({"_id": m.id}, {"$setOnInsert": {"at": datetime.datetime.utcnow()}}, upsert=True)

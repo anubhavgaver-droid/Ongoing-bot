@@ -1,4 +1,3 @@
-import time
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode
 import config as C, core as K
@@ -8,57 +7,113 @@ from plugins.files import shorten
 H = ParseMode.HTML
 V = lambda: CFG["verify"]
 F = lambda: CFG["files"]
-ADS_STEPS = {"vdom", "vkey", "vtut", "dbid"}        # admin text-input steps handled here
+ADMIN_STEPS = {"vdom", "vkey", "vtut", "dbid", "dur"}      # admin text-input steps handled here
 BACK = lambda d: [B("« Back", d)]
 TICK = lambda ok: "✅ " if ok else ""
 okurl = lambda u: u.startswith(("http://", "https://")) and " " not in u
 
+# ---------- custom time pickers (one screen type for every duration setting) ----------
+H1, D1 = 3600, 86400
+KINDS = {   # kind -> title, default unit for a bare number, presets (seconds), where Back goes, label of 0
+    "val": dict(title="⏰ Verification Validity", unit="h", back="vf:st", zero=None,
+                presets=[H1, 3 * H1, 6 * H1, 12 * H1, D1, 2 * D1, 7 * D1], note="Last step ke baad itni der files free rahengi."),
+    "g1": dict(title="⏱ Gap: Step 1 → Step 2", unit="h", back="vf:st", zero="Instant",
+               presets=[1800, H1, 3 * H1, 6 * H1, 12 * H1, D1], note="Step 1 ke baad itni der free, phir Step 2 maanga jayega (India time)."),
+    "g2": dict(title="⏱ Gap: Step 2 → Step 3", unit="h", back="vf:st", zero="Instant",
+               presets=[1800, H1, 3 * H1, 6 * H1, 12 * H1, D1], note="Step 2 ke baad itni der free, phir Step 3 maanga jayega (India time)."),
+    "ttl": dict(title="⏱ Delete Delivered Files After", unit="m", back="fs:menu", zero="Off",
+                presets=[300, 600, 1800, H1, 6 * H1, 12 * H1, D1, 2 * D1, 7 * D1], note="Bheji gayi files itni der baad delete hongi."),
+    "ad": dict(title="🧹 Auto Delete Search Results", unit="m", back="adm2", zero="Off",
+               presets=[300, 600, 1800, H1, 6 * H1, 12 * H1, D1], note="Search results / story cards itni der baad delete honge. Naya time sirf aage ke results par lagta hai."),
+}
+
+def cur(kind):
+    if kind == "val": return V()["valid_s"]
+    if kind in ("g1", "g2"): return V()["gaps"][int(kind[1]) - 1]
+    if kind == "ttl": return F()["ttl_s"]
+    return CFG["autodel"]
+
+def lab(kind, secs): return KINDS[kind]["zero"] if not secs and KINDS[kind]["zero"] else K.fmt_dur(secs)
+
+async def apply(kind, secs):
+    if kind == "val": V()["valid_s"] = secs
+    elif kind in ("g1", "g2"): V()["gaps"][int(kind[1]) - 1] = secs
+    if kind in ("val", "g1", "g2"): await K.save_cfg("verify")
+    elif kind == "ttl": F()["ttl_s"] = secs; await K.save_cfg("files")
+    else: await K.set_autodel(secs)
+
+def dur_screen(kind):
+    k, c = KINDS[kind], cur(kind)
+    txt = (f"<b>{k['title']}</b>\n\n<i>{k['note']}</i>\n\nAbhi: <b>{lab(kind, c)}</b>\n\n"
+           "✏️ <b>Custom</b> dabake kuch bhi likho, jaise <code>45m</code>, <code>2h</code>, <code>1d</code>, <code>2d 6h</code>, <code>90 min</code>"
+           + (f" ya <code>0</code> ({k['zero']})." if k["zero"] else "."))
+    pre = ([0] if k["zero"] else []) + k["presets"]
+    btns = [B(TICK(c == p) + lab(kind, p), f"dv:{kind}:{p}") for p in pre]
+    rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    custom = c not in pre
+    rows.append([B(TICK(custom) + ("Custom: " + K.fmt_dur(c) if custom else "Custom"), f"dv:{kind}:c")])
+    return txt, IK(rows + [BACK(k["back"])])
+
 # ---------- Verification menu ----------
 def menu_txt():
-    v = V()
-    return ("🔐 <b>Verification</b>\n\n<i>Users complete a shortener link (token verification) to unlock files. "
-            "Choose 1/1, 1/2 or 1/3 steps and how long the access lasts.</i>\n\n"
-            f"Shortener: <code>{v['domain'] or 'not set'}</code>\nSteps: <b>1/{v['steps']}</b>\nValidity: <b>{v['hours']:g} hours</b>")
+    v = V(); g = v["gaps"]
+    gap = "".join(f"\nGap {i}→{i + 1}: <b>{lab('g' + str(i), g[i - 1])}</b>" for i in range(1, v["steps"]))
+    return ("🔐 <b>Verification</b>\n\n<i>Users shortener link complete karke files unlock karte hain. "
+            "1/1, 1/2 ya 1/3 steps chuno, har step ke beech ka gap aur access ki validity khud set karo. Time India (IST) me.</i>\n\n"
+            f"Shortener: <code>{v['domain'] or 'not set'}</code>\nSteps: <b>1/{v['steps']}</b>{gap}\nValidity (last step ke baad): <b>{K.fmt_dur(v['valid_s'])}</b>")
 
 def menu_kb():
-    return IK([[B("🔗 Shortener Setup", "vf:sh")], [B("📖 Tutorial Link", "vf:tut")], [B("⏰ Steps & Validity", "vf:st")],
+    return IK([[B("🔗 Shortener Setup", "vf:sh")], [B("📖 Tutorial Link", "vf:tut")], [B("⏰ Steps, Gap & Validity", "vf:st")],
                [B("📊 Verified Today", "vf:today")], [B("🔐 Verification - " + ("✅" if V()["on"] else "❌"), "vf:tg")], BACK("adm2")])
 
 def st_txt():
-    v = V()
-    return (f"⏰ <b>Steps & Validity</b>\n\n• <b>Steps</b>: user ko kitne shortener links karne hain (abhi 1/{v['steps']})\n"
-            f"• <b>Validity</b>: verify hone ke baad kitni der free access (abhi {v['hours']:g} ghante)")
+    v = V(); g = v["gaps"]
+    lines = [f"⏰ <b>Steps, Gap & Validity</b>\n\n• <b>Steps</b>: 1/{v['steps']}"]
+    for i in range(1, v["steps"]): lines.append(f"• <b>Gap {i}→{i + 1}</b>: Step {i} ke baad {lab('g' + str(i), g[i - 1])} free, phir Step {i + 1}")
+    lines.append(f"• <b>Validity</b>: last step ke baad {K.fmt_dur(v['valid_s'])} free")
+    lines.append("\n<i>Gap = pehli verification ke baad doosri kitni der baad maangi jaye. Instant = turant agla step.</i>")
+    return "\n".join(lines)
 
 def st_kb():
     v = V()
-    return IK([[B(TICK(v["steps"] == n) + f"1/{n}", f"vf:s:{n}") for n in (1, 2, 3)],
-               [B(TICK(v["hours"] == h) + f"{h}h", f"vf:h:{h}") for h in (1, 3, 6, 12, 24, 48)], BACK("vf:menu")])
+    rows = [[B(TICK(v["steps"] == n) + f"1/{n}", f"vf:s:{n}") for n in (1, 2, 3)]]
+    rows += [[B(f"⏱ Gap {i}→{i + 1}: {lab('g' + str(i), v['gaps'][i - 1])}", f"dv:g{i}:show")] for i in range(1, v["steps"])]
+    rows.append([B(f"⏰ Validity: {K.fmt_dur(v['valid_s'])}", "dv:val:show")])
+    return IK(rows + [BACK("vf:menu")])
 
 # ---------- File settings ----------
 def fs_txt():
     f = F()
     return ("📁 <b>File Settings</b>\n\n"
             f"🗄 DB / Index channel: <code>{f['db'] or 'not set'}</code>\n🛡 Protect content: <b>{'ON' if f['protect'] else 'OFF'}</b>\n"
-            f"⏱ Delete delivered files after: <b>{(str(f['ttl']) + ' min') if f['ttl'] else 'never'}</b>\n\n"
+            f"⏱ Delete delivered files after: <b>{lab('ttl', f['ttl_s']) if not f['ttl_s'] else K.fmt_dur(f['ttl_s'])}</b>\n\n"
             "<i>Files isi channel me rehti hain. Bot ko is channel ka admin banao.</i>")
 
 def fs_kb():
     f = F()
     return IK([[B("🗄 Set DB / Index Channel", "fs:db")], [B("📚 Index Guide", "fs:idx")],
                [B("🛡 Protect Content - " + ("✅" if f["protect"] else "❌"), "fs:pc")],
-               [B(TICK(f["ttl"] == m) + ("Off" if m == 0 else f"{m}m"), f"fs:t:{m}") for m in (0, 5, 10, 30, 60, 120)], BACK("adm2")])
+               [B("⏱ Delete After: " + lab("ttl", f["ttl_s"]), "dv:ttl:show")], BACK("adm2")])
 
 GUIDE = ("📚 <b>Index Guide</b>\n\n1️⃣ Pehle story bot me add karo (<b>Add Story</b> → ⏭ Skip).\n"
          "2️⃣ DB/Index channel me likho: <code>Story Naam EP 1 to 10</code>\n"
-         "3️⃣ Us part ki saari files channel me bhejo.\n4️⃣ <code>done</code> likho. Button apne aap ban jayega.\n\n"
+         "3️⃣ Us part ki saari files channel me bhejo (ek saath ya ek-ek karke, dono chalta hai).\n"
+         "4️⃣ <code>done</code> likho. Bot saari files ID order me padh ke button bana dega.\n\n"
          "Agle part ke liye phir naam + EP likho. Galti ho to <code>cancel</code> likho.")
 
-async def prompt(uid, step, text):
-    st[uid] = {"d": {}, "step": step}
+async def prompt(uid, step, text, **extra):
+    st[uid] = {"d": {}, "step": step, **extra}
     st[uid]["msg"] = await K.bot.send_message(uid, text + "\n\n❌ Rokne ke liye /cancel")
 
-async def ads_input(m, s):
+async def admin_input(m, s):
     uid, t, step = m.from_user.id, m.text.strip(), s["step"]; back = IK([[B("« Verification Menu", "vf:menu")]])
+    if step == "dur":
+        kind = s["kind"]; k = KINDS[kind]; secs = K.parse_dur(t, k["unit"])
+        if secs is None: return await m.reply("❌ Samajh nahi aaya. Aise likho: 45m, 2h, 1d, 2d 6h  (ya 0)")
+        if secs == 0 and not k["zero"]: return await m.reply("❌ Is setting me 0 nahi chalega. Kam se kam 1m likho.")
+        if secs and not 60 <= secs <= 365 * 86400: return await m.reply("❌ Time 1 minute se 365 din ke beech me rakho.")
+        await apply(kind, secs); st.pop(uid, None)
+        return await m.reply(f"✅ {k['title']}: <b>{lab(kind, secs)}</b>", parse_mode=H, reply_markup=IK([[B("« Back", k["back"])]]))
     if step == "vdom":
         d = t.replace("https://", "").replace("http://", "").strip("/")
         if "." not in d or " " in d: return await m.reply("Domain sahi bhejo, jaise gplinks.in")
@@ -85,7 +140,7 @@ async def setdb(c, m):
     if len(m.command) < 2: return await m.reply("Use: /setdb -100xxxxxxxxxx")
     await set_db(m, m.command[1])
 
-@Client.on_callback_query(filters.regex(r"^(vf|fs):"))
+@Client.on_callback_query(filters.regex(r"^(vf|fs|dv):"))
 async def cb(c, q):
     uid, d, m = q.from_user.id, q.data, q.message
     if uid != C.OWNER_ID: return await q.answer("Admin only", show_alert=True)
@@ -114,11 +169,19 @@ async def cb(c, q):
     if d == "vf:trm":
         v["tut"] = ""; await K.save_cfg("verify"); await q.answer("Hata diya"); return await edit(menu_txt(), menu_kb())
     if d == "vf:st": return await edit(st_txt(), st_kb())
-    if p[0] == "vf" and p[1] in ("s", "h"):
-        v["steps" if p[1] == "s" else "hours"] = int(p[2]); await K.save_cfg("verify"); return await edit(st_txt(), st_kb())
+    if p[0] == "vf" and p[1] == "s":
+        v["steps"] = int(p[2]); await K.save_cfg("verify"); return await edit(st_txt(), st_kb())
+    if p[0] == "dv":                                  # custom-time pickers
+        kind, val = p[1], p[2]
+        if kind not in KINDS: return await q.answer()
+        if val == "c":
+            await q.answer(); k = KINDS[kind]
+            return await prompt(uid, "dur", f"✏️ <b>{k['title']}</b>\nApna time bhejo, jaise 45m, 2h, 1d, 2d 6h" + (" (ya 0)" if k["zero"] else "") + ".", kind=kind)
+        if val != "show": await apply(kind, int(val))
+        return await edit(*dur_screen(kind))
     if d == "vf:today":
-        x = await K.ST.find_one({"_id": time.strftime("%Y-%m-%d")}) or {}
-        return await q.answer(f"📊 Aaj\n✅ Verified: {x.get('verified', 0)}\n📥 Files khuli: {x.get('opens', 0)}", show_alert=True)
+        x = await K.ST.find_one({"_id": K.today()}) or {}
+        return await q.answer(f"📊 Aaj (IST)\n✅ Fully verified: {x.get('verified', 0)}\n🔸 Beech ke steps: {x.get('steps_done', 0)}\n📥 Files khuli: {x.get('opens', 0)}", show_alert=True)
     if d == "vf:tg":
         if not v["on"] and not (v["domain"] and v["key"]): return await q.answer("Pehle Shortener Setup karo", show_alert=True)
         if not v["on"] and not f["db"]: return await q.answer("Pehle File Settings me DB channel set karo", show_alert=True)
@@ -128,4 +191,3 @@ async def cb(c, q):
     if d == "fs:idx": return await edit(GUIDE, IK([BACK("fs:menu")]))
     if d == "fs:db": await q.answer(); return await prompt(uid, "dbid", "🗄 DB / Index channel ki ID bhejo (-100...). Bot ko us channel me admin banao.")
     if d == "fs:pc": f["protect"] = not f["protect"]; await K.save_cfg("files"); return await edit(fs_txt(), fs_kb())
-    if p[0] == "fs" and p[1] == "t": f["ttl"] = int(p[2]); await K.save_cfg("files"); return await edit(fs_txt(), fs_kb())
