@@ -68,9 +68,27 @@ async def _owner(_, __, m): return bool(m.from_user) and m.from_user.id == C.OWN
 flow, owner = filters.create(_flow), filters.create(_owner)
 
 
-def B(t, d=None, u=None, w=None, raw=False):
-    """inline button; label is shown in small caps unless raw=True (story / part names stay as they are)"""
-    return InlineKeyboardButton(t if raw else sc(t), callback_data=d, url=u, web_app=WebAppInfo(url=w) if w else None)
+try: from pyrogram.enums import ButtonStyle          # coloured inline buttons (Kurigram / Bot API 9.4+)
+except ImportError: ButtonStyle = None
+
+_RED = ("cancel", "delete", "remove", "stop", "clear", "reject")
+_GREEN = ("get ", "verify", "done", "send", "save", "confirm", "episodes", "regenerate", "refresh")
+
+def auto_style(t, raw=False):
+    """primary (blue) by default, danger (red) for destructive / OFF buttons, success (green) for confirm / ON buttons"""
+    l = t.lower()
+    if raw: return "danger" if t.startswith("❌") else "success" if t.startswith("✅") else "primary"
+    if "❌" in t or any(w in l for w in _RED): return "danger"
+    if "✅" in t or t.startswith("📥") or any(w in l for w in _GREEN): return "success"
+    return "primary"
+
+def B(t, d=None, u=None, w=None, raw=False, style=None):
+    """inline button; small-caps label unless raw=True (story / part names stay as they are); coloured automatically"""
+    kw = dict(callback_data=d, url=u, web_app=WebAppInfo(url=w) if w else None)
+    if ButtonStyle:
+        kw["style"] = getattr(ButtonStyle, (style or auto_style(t, raw)).upper(), None)
+    try: return InlineKeyboardButton(t if raw else sc(t), **kw)
+    except TypeError: kw.pop("style", None); return InlineKeyboardButton(t if raw else sc(t), **kw)   # older library: no colours
 
 def IK(rows): return InlineKeyboardMarkup(rows)
 
@@ -87,11 +105,13 @@ def cap(s):
     return f"🎧 <b>{h(s['name'])}</b>\n\n{bq(info)}\n\n{bq('📖 ' + h(d), True)}"
 
 def story_kb(s):
-    return IK([[B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}")]])
+    rows = [[B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}", style="primary")]]
+    if s["buttons"]: rows.append([B("📥 Get Episodes", "ge:" + s["_id"], style="success")])    # the episode keyboard opens only on tap
+    return IK(rows)
 
 def group_kb(s):
     b, a = links(s["_id"])
-    return IK([[B("📱 Open in Mini App", u=a), B("🤖 Open in Bot", u=b)]])
+    return IK([[B("📱 Open in Mini App", u=a, style="primary"), B("🤖 Open in Bot", u=b, style="success")]])
 
 
 # ---------- parts keyboard (custom reply keyboard, 2 x 2 grid, stays until closed) ----------
@@ -246,7 +266,7 @@ async def _sweep_one(x, sem):
             if x.get("regen"):
                 g = x["regen"]
                 return x["_id"], await tg("sendMessage", chat_id=x["chat"], text=panel("🗑 Files Deleted", T("Your files were removed automatically.\nTap below if you need them again."), "", False), parse_mode="HTML",
-                                          reply_markup={"inline_keyboard": [[{"text": sc("♻️ Regenerate"), "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
+                                          reply_markup={"inline_keyboard": [[{"text": sc("♻️ Regenerate"), "style": "success", "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
             return x["_id"], await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
         except Exception:
             return x["_id"], {"error_code": 599}              # network problem: try again next round
@@ -295,10 +315,7 @@ async def send_story(m, code, group=False, auto=False, user=None):
     bg(_bump(code))
     x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
                             reply_markup=group_kb(s) if group else story_kb(s))
-    if auto: keep(x)
-    if not group:
-        y = await send_parts(m, s)
-        if auto and y: keep(y)
+    if auto: keep(x)                                        # no episode keyboard yet: the user opens it with "Get Episodes"
     u = user or m.from_user
     if u and not u.is_bot:        # anonymous admins / channel posts in groups have no user to count
         bg(track(u, s, f"group {m.chat.title}" if group else "bot"))
@@ -317,7 +334,7 @@ def notice(s, kind):
 
 def _kb(code):
     b, a = links(code)
-    return {"inline_keyboard": [[{"text": sc("📱 Open in Mini App"), "url": a}], [{"text": sc("🤖 Open in Bot"), "url": b}]]}
+    return {"inline_keyboard": [[{"text": sc("📱 Open in Mini App"), "style": "primary", "url": a}], [{"text": sc("🤖 Open in Bot"), "style": "success", "url": b}]]}
 
 async def _edit(s, p, kb):
     """Edit one old post in place. Returns 'ok', 'gone' (post deleted) or 'fail:<reason>'."""
