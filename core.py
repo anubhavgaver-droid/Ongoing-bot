@@ -11,10 +11,11 @@ from ui import sc, T, bq, panel
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
 S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
-VER, ST, IDX = db.verify, db.stats, db.idxm   # verification tokens, daily stats, media seen in the index channel
+VER, ST, IDX, PAY = db.verify, db.stats, db.idxm, db.pay   # verification tokens, daily stats, media seen in the index channel
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
 KB = {}                         # uid -> parts keyboard state
+PW = {}                         # uid -> user who is about to send a payment screenshot
 PENDING = {}                    # uid -> until when a verification is running (private search pauses)
 CACHE = {}                      # short-lived API cache
 CFG = {"autodel": 86400,        # SECONDS after which search results are deleted (0 = off)
@@ -23,6 +24,9 @@ CFG = {"autodel": 86400,        # SECONDS after which search results are deleted
        #   gaps    = seconds of free access after step 1 and after step 2, before the next step is asked (0 = ask at once)
        #   valid_s = seconds of free access after the LAST step
        "files": {"db": 0, "protect": False, "ttl_s": 1800},   # DB/index channel id, protect content, delete-after SECONDS (0 = never)
+       "premium": {"on": True, "plans": [], "upi": "", "qr": "",          # plans: [{"id","name","days","price"}]
+                   "details": "⏭ No verification links, ever\n📤 Forwarding and saving allowed\n♾ Files stay in your chat (no auto-delete)",
+                   "perks": {"skipver": True, "fwd": True, "nodel": False}},
        "autorefresh": True}                                  # edit old group/channel posts when a story changes
 
 async def save_cfg(key): await SET.update_one({"_id": key}, {"$set": {"v": CFG[key]}}, upsert=True)
@@ -196,15 +200,34 @@ async def init():
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
     x = await SET.find_one({"_id": "autodel"})
     CFG["autodel"] = (x.get("s") if x.get("s") is not None else x.get("h", 24) * 3600) if x else 86400   # old docs stored hours
-    for k in ("verify", "files"):
+    for k in ("verify", "files", "premium"):
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
+    for k, d in {"skipver": True, "fwd": True, "nodel": False}.items(): CFG["premium"]["perks"].setdefault(k, d)
+    await U.create_index("pu")
     v, f = CFG["verify"], CFG["files"]                  # old settings stored hours / minutes: convert once
     if "hours" in v: v["valid_s"] = int(v.pop("hours") * 3600)
     if "ttl" in f: f["ttl_s"] = int(f.pop("ttl") * 60)
     v["steps"] = min(3, max(1, int(v.get("steps", 1)))); v["gaps"] = (list(v.get("gaps", [])) + [0, 0])[:2]
     await VER.create_index("at", expireAfterSeconds=86400)
     x = await SET.find_one({"_id": "autorefresh"}); CFG["autorefresh"] = x["v"] if x else True
+
+# ---------- premium ----------
+async def is_premium(uid):
+    if not CFG["premium"]["on"]: return False
+    u = await U.find_one({"_id": uid}, {"pu": 1})
+    return bool(u) and u.get("pu", 0) > time.time()
+
+async def perk(uid, name):
+    """True when premium is ON, the user is premium and this perk is switched on"""
+    return bool(CFG["premium"]["perks"].get(name)) and await is_premium(uid)
+
+async def grant(uid, secs):
+    """adds `secs` of premium (extends an active plan); returns the new expiry timestamp"""
+    u = await U.find_one({"_id": uid}, {"pu": 1}) or {}
+    until = max(time.time(), u.get("pu", 0)) + secs
+    await U.update_one({"_id": uid}, {"$set": {"pu": until}}, upsert=True)
+    return until
 
 async def set_autodel(secs):
     CFG["autodel"] = int(secs)
