@@ -19,6 +19,7 @@ def home_kb(is_owner):
             [B("🔄 Ongoing", "ls:og:0"), B("✅ Completed", "ls:cp:0")],
             [B("🔥 Trending", "ls:tr:0"), B("🔎 How to Search", "how")],
             [B("✨ Features", "feat"), B("ℹ️ About", "about")]]
+    if K.CFG["premium"]["on"]: rows.insert(1, [B("💎 Premium", "pu:menu")])
     if is_owner: rows.append([B("⚙️ Admin Panel", "adm")])
     return IK(rows)
 
@@ -44,7 +45,7 @@ async def register(u):
 
 @Client.on_message(filters.command("start") & filters.private)
 async def start(c, m):
-    u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None); K.KB.pop(u.id, None); K.PENDING.pop(u.id, None)
+    u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None); K.KB.pop(u.id, None); K.PENDING.pop(u.id, None); K.PW.pop(u.id, None)
     if await register(u):
         await log(f"#new_user\n👤 {u.first_name} ({u.id}){' @' + u.username if u.username else ''}")
     arg = m.command[1] if len(m.command) > 1 else ""
@@ -105,7 +106,7 @@ async def pages(c, q):
 @Client.on_message(filters.command("cancel") & filters.private)
 async def cancel(c, m):
     uid = m.from_user.id
-    s, r = st.pop(uid, None), sr.pop(uid, None)
+    s, r = st.pop(uid, None), sr.pop(uid, None); K.PW.pop(uid, None)
     if s and s.get("msg"):
         try: await s["msg"].delete()
         except Exception: pass

@@ -7,19 +7,20 @@ from core import B, IK, S, st, flow, rid, links, bust, log
 from ui import T, bq, panel, sc
 from plugins.notify import open_picker
 from plugins.verify import admin_input, ADMIN_STEPS
+from plugins.premium import pm_input, pm_media, PM_STEPS
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh", "premium"]
 HINT = "\n\n" + T("❌ Send /cancel to stop.")
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
 ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🔐 Verification", "vf:menu")],
-          [B("📁 File Settings", "fs:menu")], [B("🧹 Auto Delete", "ad:show")]])
+          [B("📁 File Settings", "fs:menu")], [B("🧹 Auto Delete", "ad:show")], [B("💎 Premium Menu", "pm:menu")]])
 Q = {"name": T("📝 What is the story name?"), "total": T("🔢 How many episodes in total?"), "released": T("📡 How many episodes have been released so far?"),
      "desc": T("📖 Send the story description."), "photo": T("🖼 Send the story photo."), "ueps": T("📡 How many episodes have been released so far?"),
      "bname": T("🔘 What should the button be called? (for example EP 1 to 10)"),
      "bsrc": T("📎 Send the <b>file(s)</b> for this button (one or many), then tap ✅ Done.")}
 
 @Client.on_message(filters.command("admin") & filters.private & K.owner)
-async def admin_cmd(c, m): await m.reply(panel("⚙️ Admin Panel", T("Manage stories, verification, files and auto-delete.")), reply_markup=ADM)
+async def admin_cmd(c, m): await m.reply(panel("⚙️ Admin Panel", T("Manage stories, verification, files, auto-delete and premium.")), reply_markup=ADM)
 
 async def ask(uid, text, kb=None, html=False):
     s = st[uid]
@@ -55,6 +56,7 @@ async def flow_text(c, m):
     uid, s = m.from_user.id, st[m.from_user.id]
     d, step, t, code = s["d"], s["step"], m.text.strip(), s.get("code")
     if step in ADMIN_STEPS: return await admin_input(m, s)
+    if step in PM_STEPS: return await pm_input(m, s)
     if step in ("total", "released", "ueps") and not t.isdigit(): return await m.reply(T("❌ Please send a number."))
     if step == "ueps":
         x = await S.find_one({"_id": code}); n = int(t)
@@ -93,6 +95,7 @@ MEDIA = (filters.photo | filters.document | filters.video | filters.audio | filt
 async def flow_media(c, m):
     uid = m.from_user.id; s = st.get(uid)
     if not s: return
+    if s["step"] == "pmqr": return await pm_media(m, s)
     if s["step"] == "photo" and m.photo:
         s["d"]["photo"] = m.photo.file_id
         await m.delete()

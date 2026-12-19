@@ -36,6 +36,7 @@ async def need_stage(uid):
     """0 = user is free right now, otherwise the step number (1..steps) the user has to complete next"""
     v = V()
     if not (v["on"] and v["domain"] and v["key"]): return 0
+    if await K.perk(uid, "skipver"): return 0             # premium users never see verification
     u = await U.find_one({"_id": uid}) or {}
     if time.time() < u.get("vuntil", 0): return 0       # still inside the free window
     done = u.get("vstage", 0)
@@ -115,20 +116,23 @@ async def deliver(uid, code, idx):
         return await K.bot.send_message(uid, f"🔗 {html.escape(b['t'])}", reply_markup=IK([[B("Open", u=b["u"])]]))
     if not f["db"]: return await K.bot.send_message(uid, T("❌ The DB channel is not set. Please contact the admin."), parse_mode=H)
     ids = []
+    prem_fwd, prem_keep = await K.perk(uid, "fwd"), await K.perk(uid, "nodel")      # premium perks
+    protect = f["protect"] and not prem_fwd
     for mid in b["f"]:
         for _ in range(3):
-            r = await K.tg("copyMessage", chat_id=uid, from_chat_id=f["db"], message_id=mid, protect_content=f["protect"])
+            r = await K.tg("copyMessage", chat_id=uid, from_chat_id=f["db"], message_id=mid, protect_content=protect)
             if r.get("error_code") == 429: await asyncio.sleep(r.get("parameters", {}).get("retry_after", 3) + 1); continue
             break
         if r.get("ok"): ids.append(r["result"]["message_id"])
     if not ids: return await K.bot.send_message(uid, T("❌ The file could not be sent. Please try again in a moment."), parse_mode=H)
     await K.ST.update_one({"_id": K.today()}, {"$inc": {"opens": 1}}, upsert=True)
-    ttl = f["ttl_s"]
+    ttl = 0 if prem_keep else f["ttl_s"]
     lines = []
+    if prem_fwd or prem_keep: lines.append(T("💎 <b>Premium perks applied</b>"))
     if len(ids) < len(b["f"]): lines.append(T("⚠️ Only {a} of {b} files could be sent. Please try again later.", a=len(ids), b=len(b["f"])))
     if ttl: lines.append(T("⏳ <b>Auto-delete:</b> {t} (at {u})", t=K.fmt_dur(ttl), u=K.fmt_ist(time.time() + ttl)))
-    if f["protect"]: lines.append(T("🛡 <b>Protected:</b> forwarding and saving are disabled"))
-    if ttl or f["protect"] or lines:
+    if protect: lines.append(T("🛡 <b>Protected:</b> forwarding and saving are disabled"))
+    if lines:
         head = T("✅ <b>{n}</b> — {p}", n=html.escape(s["name"]), p=html.escape(b["t"]))
         n = await K.bot.send_message(uid, f"{head}\n\n{bq(chr(10).join(lines))}" + ("\n\n" + T("Please save the files before they are deleted.") if ttl else ""), parse_mode=H)
         if ttl:
