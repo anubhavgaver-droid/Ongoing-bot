@@ -50,6 +50,14 @@ async def request(uid, code, idx):
         if stage: return await ask_verify(uid, code, idx, stage=stage)
     await deliver(uid, code, idx)
 
+def verify_kb(short):
+    """Verify Now + Tutorial side by side, "Buy Premium" on its own row below (no step numbers on the buttons)"""
+    v = V(); top = [B("✅ Verify Now", u=short, style="success")]
+    if v["tut"]: top.append(B("📖 Tutorial", u=v["tut"], style="primary"))
+    rows = [top]
+    if CFG["premium"]["on"]: rows.append([B("💎 Buy Premium - No Need to Verify", "pu:menu", style="primary")])
+    return IK(rows)
+
 def step_bar(stage, steps): return "  ".join(("🟢" if i < stage else "🔵" if i == stage else "⚪") + sc(f" Step {i}") for i in range(1, steps + 1))
 
 async def ask_verify(uid, code, idx, tok=None, stage=1):
@@ -69,11 +77,9 @@ async def ask_verify(uid, code, idx, tok=None, stage=1):
         after = (T("After Step {a} you get <b>{g}</b> of free access, then Step {b} is requested.", a=stage, g=K.fmt_dur(g), b=stage + 1) if g
                  else T("Step {b} follows right after Step {a}.", a=stage, b=stage + 1))
     else: after = T("After this you get <b>{x}</b> of free access.", x=K.fmt_dur(v["valid_s"]))
-    rows = [[B(f"✅ Verify (Step {stage}/{steps})", u=short)]]
-    if v["tut"]: rows.append([B("📖 How to Verify", u=v["tut"])])
     body = step_bar(stage, steps) + "\n\n" + T("Complete the link, then come back to the bot.") + "\n" + after
     m = await K.bot.send_message(uid, panel("🔐 Verification Required", body, T("⏳ This message is removed automatically after 15 minutes.")),
-                                 parse_mode=H, reply_markup=IK(rows))
+                                 parse_mode=H, reply_markup=verify_kb(short))
     await K.schedule_after(uid, m.id, 900)
     K.PENDING[uid] = now + 180
 
@@ -83,7 +89,7 @@ async def on_verify(uid, tok, sk):
         return await send(uid, T("❌ This verification link has expired or does not belong to you. Tap the file button again."))
     if t["ok"]:
         return await send(uid, T("✅ This step is already completed."), reply_markup=IK([[B("📥 Get File", "dl:" + tok)]]) if not t["used"] else None)
-    again = IK([[B(f"✅ Verify (Step {t['step']}/{t['steps']})", u=t["short"])]])
+    again = verify_kb(t["short"])
     if t["sk"] != sk: return await send(uid, T("❌ That is an old link. Please use the newer link below."), reply_markup=again)
     if time.time() - t["t"] < MIN_SECS:
         return await send(uid, T("⚠️ You came back before completing the link. Please try again with the link below."), reply_markup=again)
