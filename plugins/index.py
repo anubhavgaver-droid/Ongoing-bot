@@ -3,19 +3,19 @@ from pyrogram import Client, filters
 import config as C, core as K
 from core import CFG, S, SET
 
-# The DB channel doubles as the INDEX channel:
-#   "Story Name EP 1 to 10"  -> starts a part
-#   files ...                -> sent together or one by one, any order of arrival
-#   "done"                   -> the button is created on the story automatically
-#
-# Every file posted in the channel is recorded with its message id (K.IDX). When the part is closed the bot takes
-# ALL files whose id lies between the "EP" line and the "done" line. So nothing depends on which update reaches the bot first
-# (that was the old bug: files sent together were pushed while the session was still being created, and some were lost).
 async def _db(_, __, m): return bool(CFG["files"]["db"]) and m.chat.id == CFG["files"]["db"]
 dbchat = filters.create(_db)
 MEDIA = filters.photo | filters.document | filters.video | filters.audio | filters.voice | filters.animation | filters.video_note
 SEPR = r"\s*(?:to|-|–|—)\s*"
 HDR = re.compile(r"^(.+?)\s+(?:ep|episode)\.?\s*(\d+(?:" + SEPR + r"\d+)?)\s*$", re.I)
+
+def make_file_label(story_name: str, label: str, idx: int, orig_name: str | None) -> str:
+    ext = ""
+    if orig_name and "." in orig_name:
+        ext = "." + orig_name.rsplit(".", 1)[-1].lower()
+    safe_story = re.sub(r'[\\/:*?"<>|]+', "", story_name).strip()
+    safe_label = re.sub(r"\s+", "_", label.strip())
+    return f"{safe_story}_{safe_label}_{idx:02d}{ext}"
 
 async def tell(text, code=None):
     kw = {"reply_markup": {"inline_keyboard": [[{"text": "📢 Send Notification", "callback_data": "nf:" + code},
@@ -30,21 +30,37 @@ async def collect(lo, hi):
         calm = calm + 1 if n == last else 0
         if calm >= 5: break
         last = n; await asyncio.sleep(0.5)
-    return sorted(x["_id"] async for x in K.IDX.find({"_id": {"$gt": lo, "$lt": hi}}, {"_id": 1}))
+    cursor = K.IDX.find({"_id": {"$gt": lo, "$lt": hi}}, {"_id": 1, "name": 1}).sort("_id", 1)
+    docs = [x async for x in cursor]
+    return [x["_id"] for x in docs], {x["_id"]: x.get("name") for x in docs}
 
 async def finish(end_id):
-    x = await SET.find_one_and_update({"_id": "idx", "v.code": {"$exists": True}}, {"$set": {"v": None}})   # takes the open session (only one caller gets it)
+    x = await SET.find_one_and_update({"_id": "idx", "v.code": {"$exists": True}}, {"$set": {"v": None}})
     if not x: return
     v = x["v"]; s = await S.find_one({"_id": v["code"]})
     if not s: return
-    files = await collect(v["hid"], end_id)
+    files, orig_names = await collect(v["hid"], end_id)
     if not files: return await tell(f"⚠️ {html.escape(v['label'])}: koi file nahi mili, button nahi bana.")
+
+    renamed = {
+        mid: make_file_label(s["name"], v["label"], i + 1, orig_names.get(mid))
+        for i, mid in enumerate(files)
+    }
+
     for b in s["buttons"]:
-        if b["t"].lower() == v["label"].lower() and "f" in b: b["f"] = sorted(set(b["f"]) | set(files)); break
-    else: s["buttons"].append({"t": v["label"], "f": files})
+        if b["t"].lower() == v["label"].lower() and "f" in b:
+            b["f"] = sorted(set(b["f"]) | set(files))
+            b.setdefault("names", {}).update(renamed)
+            break
+    else:
+        s["buttons"].append({"t": v["label"], "f": files, "names": renamed})
+
     nums = [int(n) for n in re.findall(r"\d+", v["label"])]
     rel = max(s["released"], max(nums)) if nums and s["status"] != "completed" else s["released"]
-    await S.update_one({"_id": s["_id"]}, {"$set": {"buttons": s["buttons"], "released": rel, "total": max(s["total"], rel), "updated": time.time()}})
+    await S.update_one(
+        {"_id": s["_id"]},
+        {"$set": {"buttons": s["buttons"], "released": rel, "total": max(s["total"], rel), "updated": time.time()}},
+    )
     K.bust(); K.touch(s["_id"])
     await tell(f"✅ <b>{html.escape(s['name'])}</b> — {html.escape(v['label'])} ({len(files)} file) add ho gaya.", s["_id"])
 
@@ -56,7 +72,7 @@ async def idx_text(c, m):
         await SET.update_one({"_id": "idx"}, {"$set": {"v": None}}, upsert=True); return await tell("❌ Index session cancel ho gaya.")
     h = HDR.match(t)
     if not h: return
-    await finish(m.id)                                           # forgot "done"? the previous part is saved first (files before this line)
+    await finish(m.id)
     name, rng = h.group(1).strip(" -–—:|"), re.sub(SEPR, " to ", h.group(2), flags=re.I)
     code = next((k for k, v in (await K.names()).items() if v.casefold() == name.casefold()), None)
     if not code:
@@ -67,4 +83,10 @@ async def idx_text(c, m):
 
 @Client.on_message(filters.channel & dbchat & MEDIA)
 async def idx_media(c, m):
-    await K.IDX.update_one({"_id": m.id}, {"$setOnInsert": {"at": datetime.datetime.utcnow()}}, upsert=True)
+    media = m.document or m.video or m.audio or m.animation
+    orig_name = getattr(media, "file_name", None) if media else None
+    await K.IDX.update_one(
+        {"_id": m.id},
+        {"$setOnInsert": {"at": datetime.datetime.utcnow(), "name": orig_name}},
+        upsert=True,
+    )
