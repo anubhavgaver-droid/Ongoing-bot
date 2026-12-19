@@ -1,4 +1,4 @@
-import asyncio, datetime, html, logging, random, string, time
+import asyncio, datetime, html, logging, random, re, string, time
 import aiohttp
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ReturnDocument
@@ -10,20 +10,57 @@ import config as C
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
 S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
-VER, ST = db.verify, db.stats       # verification tokens, daily stats
+VER, ST, IDX = db.verify, db.stats, db.idxm   # verification tokens, daily stats, media seen in the index channel
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
 KB = {}                         # uid -> parts keyboard state
 PENDING = {}                    # uid -> until when a verification is running (private search pauses)
 CACHE = {}                      # short-lived API cache
-CFG = {"autodel": 24,           # hours after which search results are deleted (0 = off)
-       "verify": {"on": False, "domain": "", "key": "", "steps": 1, "hours": 24, "tut": ""},   # shortener token verification
-       "files": {"db": 0, "protect": False, "ttl": 30},     # DB/index channel id, protect content, delete-after minutes
+CFG = {"autodel": 86400,        # SECONDS after which search results are deleted (0 = off)
+       "verify": {"on": False, "domain": "", "key": "", "steps": 1, "valid_s": 86400, "gaps": [0, 0], "tut": ""},
+       #   steps   = how many shortener verifications (1, 2 or 3)
+       #   gaps    = seconds of free access after step 1 and after step 2, before the next step is asked (0 = ask at once)
+       #   valid_s = seconds of free access after the LAST step
+       "files": {"db": 0, "protect": False, "ttl_s": 1800},   # DB/index channel id, protect content, delete-after SECONDS (0 = never)
        "autorefresh": True}                                  # edit old group/channel posts when a story changes
 
 async def save_cfg(key): await SET.update_one({"_id": key}, {"$set": {"v": CFG[key]}}, upsert=True)
 LOG = {"chat": None}            # log channel id (kept in memory = no DB hit per log)
 rid = lambda: "".join(random.choices(string.ascii_letters + string.digits, k=6))
+
+# ---------- India time (Asia/Kolkata, UTC+5:30, no daylight saving) ----------
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30), "IST")
+def ist(ts=None): return datetime.datetime.fromtimestamp(ts if ts is not None else time.time(), IST)
+def today(): return ist().strftime("%Y-%m-%d")
+def fmt_ist(ts): return ist(ts).strftime("%d %b, %I:%M %p").lstrip("0") + " IST"
+
+# ---------- custom durations: "45m", "2h", "1d", "1d 12h", "90 min", "off" ----------
+_U = {"s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
+      "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600, "ghanta": 3600, "ghante": 3600,
+      "d": 86400, "day": 86400, "days": 86400, "din": 86400}
+_P = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]+)")
+
+def parse_dur(text, default="m"):
+    """text -> seconds (int), or None when it cannot be understood. A bare number uses the `default` unit."""
+    t = (text or "").strip().lower().replace(",", " ")
+    if t in ("off", "no", "never", "instant", "now"): return 0
+    if re.fullmatch(r"\d+(?:\.\d+)?", t): return int(float(t) * _U[default])
+    left = _P.sub("", t).replace("and", "").replace("aur", "").strip()
+    parts = _P.findall(t)
+    if left or not parts or any(u not in _U for _, u in parts): return None
+    return int(sum(float(n) * _U[u] for n, u in parts))
+
+def fmt_dur(sec):
+    sec = int(sec or 0)
+    if sec <= 0: return "0"
+    d, r = divmod(sec, 86400); h, r = divmod(r, 3600); m, s = divmod(r, 60)
+    out = [f"{d}d" if d else "", f"{h}h" if h else "", f"{m}m" if m else "", f"{s}s" if s and not (d or h) else ""]
+    return " ".join(x for x in out if x)
+
+_tasks = set()
+def bg(coro):
+    """fire-and-forget that keeps a reference (Python may otherwise drop a running task)"""
+    t = asyncio.create_task(coro); _tasks.add(t); t.add_done_callback(_tasks.discard); return t
 
 async def _flow(_, __, m): return bool(m.from_user) and m.from_user.id in st
 async def _owner(_, __, m): return bool(m.from_user) and m.from_user.id == C.OWNER_ID
@@ -56,34 +93,45 @@ def group_kb(s):
 
 # ---------- parts keyboard (custom reply keyboard, 2 x 2 grid, stays until closed) ----------
 NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES, NAV_CLOSE, SEP = "◀️", "▶️", "👁 VIEW ALL", "↩️ PAGES", "❌", " · "
+PER, PER_ALL = 10, 60            # parts per page / per page in "view all" (a reply keyboard can hold ~100 buttons)
 
 def part_label(s, b): return f"{b['t']}{SEP}{s['name']}"
 
+def n_pages(s, all_=False): return max(1, -(-len(s["buttons"]) // (PER_ALL if all_ else PER)))
+
 def parts_text(s, note=None):
     f = CFG["files"]
-    info = (f"⏳ Delivered files {f['ttl']:g} min baad delete ho jayengi" if f["ttl"] else "⏳ Auto-delete: OFF") + \
-           f"\n🛡 Protection: {'ON (forward/save band)' if f['protect'] else 'OFF'}"
+    info = (f"⏳ Files <b>{fmt_dur(f['ttl_s'])}</b> baad delete ho jayengi" if f["ttl_s"] else "⏳ Auto-delete: <b>OFF</b>") + \
+           f"\n🛡 Protection: <b>{'ON (forward/save band)' if f['protect'] else 'OFF'}</b>"
     return (f"📂 <b>SELECT FILES</b>\n🎧 <b>{html.escape(s['name'])}</b>\n\n" + (note + "\n\n" if note else "") +
-            f"Which part would you like to receive?\nPlease use the keyboard options below.\n\n{info}")
+            f"Kaun sa part chahiye? Neeche keyboard se chuno.\n\n{info}")
 
 def parts_markup(s, page=0, all_=False):
+    """returns (keyboard, {button text -> part index})"""
     items = list(enumerate(s["buttons"]))[::-1]                      # latest part first
-    sl = items[:90] if all_ else items[page * 10:page * 10 + 10]     # 10 per page
-    btns = [KeyboardButton(part_label(s, b)) for _, b in sl]
+    per = PER_ALL if all_ else PER; page = max(0, min(page, n_pages(s, all_) - 1))
+    sl = items[page * per:(page + 1) * per]
+    seen, mp, btns = set(), {}, []
+    for i, b in sl:
+        lab = part_label(s, b)
+        if lab in seen: lab += f" #{i + 1}"                           # two parts with the same name stay separate
+        seen.add(lab); mp[lab] = i; btns.append(KeyboardButton(lab))
     rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
-    if not all_ and len(items) > 10:
-        rows.append([KeyboardButton(NAV_ALL)])
-        nav = ([KeyboardButton(NAV_PREV)] if page > 0 else []) + ([KeyboardButton(NAV_NEXT)] if (page + 1) * 10 < len(items) else [])
-        if nav: rows.append(nav)
+    nav = ([KeyboardButton(NAV_PREV)] if page > 0 else []) + ([KeyboardButton(NAV_NEXT)] if (page + 1) * per < len(items) else [])
+    if nav: rows.append(nav)
     if all_: rows.append([KeyboardButton(NAV_PAGES)])
+    elif len(items) > PER: rows.append([KeyboardButton(NAV_ALL)])
     rows.append([KeyboardButton(NAV_CLOSE)])
-    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True), mp
 
 async def send_parts(m, s, page=0, all_=False, note=None):
     uid = m.chat.id; sr.pop(uid, None)
     if not s["buttons"]: return await m.reply("📭 Abhi is story ka koi part available nahi hai.")
-    KB[uid] = {"code": s["_id"], "page": page, "all": all_}
-    return await m.reply(parts_text(s, note), parse_mode=ParseMode.HTML, reply_markup=parts_markup(s, page, all_))
+    page = max(0, min(page, n_pages(s, all_) - 1))
+    kb, mp = parts_markup(s, page, all_)
+    KB[uid] = {"code": s["_id"], "page": page, "all": all_, "map": mp}
+    if note is None and n_pages(s, all_) > 1: note = f"📃 {'All parts' if all_ else 'Page'} {page + 1}/{n_pages(s, all_)}"
+    return await m.reply(parts_text(s, note), parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
 # ---------- fuzzy search ----------
@@ -94,7 +142,7 @@ async def names():
         _names["t"] = time.time()
     return _names["d"]
 
-def bust(): _names["t"] = 0; CACHE.clear()
+def bust(): _names["t"] = 0; _hs["t"] = 0; CACHE.clear()
 
 async def find(q, limit=10, cutoff=75):
     """returns [(name, score, code)] - exact name with some extra words around still matches"""
@@ -121,13 +169,33 @@ async def tgsend(chat, text): return await tg("sendMessage", chat_id=chat, text=
 async def init():
     await S.create_index("updated"); await S.create_index("views")
     await DEL.create_index("at")
+    await IDX.create_index("at", expireAfterSeconds=172800)
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
-    x = await SET.find_one({"_id": "autodel"}); CFG["autodel"] = x.get("h", 24) if x else 24
+    x = await SET.find_one({"_id": "autodel"})
+    CFG["autodel"] = (x.get("s") if x.get("s") is not None else x.get("h", 24) * 3600) if x else 86400   # old docs stored hours
     for k in ("verify", "files"):
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
+    v, f = CFG["verify"], CFG["files"]                  # old settings stored hours / minutes: convert once
+    if "hours" in v: v["valid_s"] = int(v.pop("hours") * 3600)
+    if "ttl" in f: f["ttl_s"] = int(f.pop("ttl") * 60)
+    v["steps"] = min(3, max(1, int(v.get("steps", 1)))); v["gaps"] = (list(v.get("gaps", [])) + [0, 0])[:2]
     await VER.create_index("at", expireAfterSeconds=86400)
     x = await SET.find_one({"_id": "autorefresh"}); CFG["autorefresh"] = x["v"] if x else True
+
+async def set_autodel(secs):
+    CFG["autodel"] = int(secs)
+    await SET.update_one({"_id": "autodel"}, {"$set": {"s": int(secs)}}, upsert=True)
+
+_hs = {"t": 0, "d": None}
+async def home_stats():
+    """(ongoing, completed, latest story) for the home page, cached for a minute"""
+    if time.time() - _hs["t"] > 60 or _hs["d"] is None:
+        f = {"_id": {"$type": "string"}, "name": {"$exists": True}}
+        on, dn = await S.count_documents({**f, "status": "ongoing"}), await S.count_documents({**f, "status": "completed"})
+        last = await S.find_one({**f, "buttons.0": {"$exists": True}}, {"name": 1, "buttons": 1}, sort=[("updated", -1)])
+        _hs["d"], _hs["t"] = (on, dn, last), time.time()
+    return _hs["d"]
 
 async def targets():
     x = await SET.find_one({"_id": "targets"}); return (x or {}).get("list", [])
@@ -152,37 +220,52 @@ class LogH(logging.Handler):       # forwards every ERROR in the bot to the log 
             except Exception: pass
 
 
-# ---------- auto-delete of search results (stored in MongoDB, so restarts don't lose the schedule) ----------
+# ---------- auto-delete (stored in MongoDB, so restarts don't lose the schedule) ----------
 async def _schedule(chat, msg):
-    h = CFG["autodel"]
-    if h: await DEL.insert_one({"chat": chat, "msg": msg, "at": time.time() + h * 3600})
+    sec = CFG["autodel"]
+    if sec: await DEL.insert_one({"chat": chat, "msg": msg, "at": time.time() + sec})
 
 async def schedule_after(chat, msg, secs):
     await DEL.insert_one({"chat": chat, "msg": msg, "at": time.time() + secs})
 
-def keep(msg): asyncio.create_task(_schedule(msg.chat.id, msg.id))
+async def schedule_many(chat, msgs, secs):
+    if msgs: await DEL.insert_many([{"chat": chat, "msg": i, "at": time.time() + secs} for i in msgs])
+
+def keep(msg):
+    if msg: bg(_schedule(msg.chat.id, msg.id))
 
 async def schedule_regen(chat, code, idx, secs):
     await DEL.insert_one({"chat": chat, "msg": 0, "at": time.time() + secs, "regen": {"code": code, "idx": idx}})
 
-async def sweeper():
-    while True:
+async def _sweep_one(x, sem):
+    async with sem:
         try:
-            due = [x async for x in DEL.find({"at": {"$lte": time.time()}}).limit(100)]
-            done = []
-            for x in due:
-                if x.get("regen"):
-                    g = x["regen"]
-                    r = await tg("sendMessage", chat_id=x["chat"], text="🗑 Aapki file(s) delete ho gayi.\n\nDobara chahiye? Regenerate dabao.",
-                                 reply_markup={"inline_keyboard": [[{"text": "♻️ Regenerate", "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
-                else:
-                    r = await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
-                if r.get("error_code") == 429:
-                    await asyncio.sleep(r.get("parameters", {}).get("retry_after", 5)); break
-                done.append(x["_id"])           # done, or already gone / not allowed: either way stop retrying
+            if x.get("regen"):
+                g = x["regen"]
+                return x["_id"], await tg("sendMessage", chat_id=x["chat"], text="🗑 Aapki file(s) delete ho gayi.\n\nDobara chahiye? Regenerate dabao.",
+                                          reply_markup={"inline_keyboard": [[{"text": "♻️ Regenerate", "callback_data": f"rg:{g['code']}:{g['idx']}"}]]})
+            return x["_id"], await tg("deleteMessage", chat_id=x["chat"], message_id=x["msg"])
+        except Exception:
+            return x["_id"], {"error_code": 599}              # network problem: try again next round
+
+async def sweeper():
+    sem = asyncio.Semaphore(10)
+    while True:
+        busy = False
+        try:
+            due = [x async for x in DEL.find({"at": {"$lte": time.time()}}).sort("at", 1).limit(300)]
+            busy = len(due) >= 300                        # backlog: do not wait before the next round
+            res = await asyncio.gather(*[_sweep_one(x, sem) for x in due])
+            done, wait = [], 0
+            for i, r in res:
+                ec = r.get("error_code")
+                if ec == 429: wait = max(wait, r.get("parameters", {}).get("retry_after", 5))
+                elif ec and ec >= 500: pass               # Telegram/network hiccup: keep it, retry next round
+                else: done.append(i)                      # deleted, or already gone / not allowed: stop retrying
             if done: await DEL.delete_many({"_id": {"$in": done}})
+            if wait: await asyncio.sleep(min(wait, 30))
         except Exception: logging.exception("sweeper")
-        await asyncio.sleep(60)
+        await asyncio.sleep(2 if busy else 20)
 
 
 # ---------- story views: every view is counted per user ----------
@@ -201,20 +284,21 @@ async def track(u, s, where):
 
 async def _bump(code): await S.update_one({"_id": code}, {"$inc": {"views": 1}})
 
-async def send_story(m, code, group=False, auto=False):
+async def send_story(m, code, group=False, auto=False, user=None):
     s = await S.find_one({"_id": code})
     if not s:
         if not group: await m.reply("❌ Story nahi mili.")
         return
-    asyncio.create_task(_bump(code))
+    bg(_bump(code))
     x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
                             reply_markup=group_kb(s) if group else story_kb(s))
     if auto: keep(x)
     if not group:
         y = await send_parts(m, s)
         if auto and y: keep(y)
-    if m.from_user:        # anonymous admins / channel posts in groups have no user to count
-        asyncio.create_task(track(m.from_user, s, f"group {m.chat.title}" if group else "bot"))
+    u = user or m.from_user
+    if u and not u.is_bot:        # anonymous admins / channel posts in groups have no user to count
+        bg(track(u, s, f"group {m.chat.title}" if group else "bot"))
 
 
 # ---------- notifications to groups / channels ----------

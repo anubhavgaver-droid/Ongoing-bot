@@ -1,4 +1,4 @@
-import hashlib, hmac, json, logging, re, time
+import hashlib, hmac, json, logging, os, re, time
 from urllib.parse import parse_qsl
 from aiohttp import web
 from pymongo import ReturnDocument
@@ -10,6 +10,9 @@ except ImportError:
 import config as C, core as K
 
 pc = {}
+ROOT = os.path.dirname(os.path.abspath(__file__))     # app/ is found even when the bot is started from another folder
+INDEX = os.path.join(ROOT, "app", "index.html")
+PAGE = 50
 def J(d, **k): return web.json_response(d, dumps=_dumps, **k)
 
 def verify(init):
@@ -24,14 +27,16 @@ def out(x): x["id"] = str(x.pop("_id")); return x
 
 async def api_list(r):
     q, sort = r.query.get("q", ""), r.query.get("sort", "new")
-    hit = K.CACHE.get(sort) if not q else None
+    skip = max(0, min(int(r.query.get("skip", 0) or 0), 5000)) if not q else 0
+    ck = f"{sort}:{skip}"
+    hit = K.CACHE.get(ck) if not q else None
     if hit and time.time() - hit[0] < 15: return J(hit[1])
     if q:   # same fuzzy search as the bot
         f = {"_id": {"$in": [x[2] for x in await K.find(q, 50, 60)]}}
     else: f = {"_id": {"$type": "string"}, "name": {"$exists": True}}
-    cur = K.S.find(f, {"buttons": 0, "photo": 0}).sort("views" if sort == "trending" else "updated", -1).limit(50)
+    cur = K.S.find(f, {"buttons": 0, "photo": 0}).sort("views" if sort == "trending" else "updated", -1).skip(skip).limit(PAGE)
     data = [out(x) async for x in cur]
-    if not q: K.CACHE[sort] = (time.time(), data)
+    if not q: K.CACHE[ck] = (time.time(), data)
     return J(data)
 
 async def api_story(r):
@@ -79,9 +84,10 @@ async def errs(request, handler):
 
 def make_app():
     app = web.Application(middlewares=[errs])
-    app.add_routes([web.get("/", lambda r: web.FileResponse("app/index.html")),
-                    web.get("/app", lambda r: web.FileResponse("app/index.html")),
-                    web.static("/static", "app"),
+    app.add_routes([web.get("/", lambda r: web.FileResponse(INDEX)),
+                    web.get("/app", lambda r: web.FileResponse(INDEX)),
+                    web.get("/health", lambda r: web.Response(text="ok")),
+                    web.static("/static", os.path.join(ROOT, "app")),
                     web.get("/api/stories", api_list), web.get("/api/story/{c}", api_story),
                     web.get("/api/me", api_me), web.post("/api/theme", api_theme),
                     web.get("/photo/{c}", photo_route)])
