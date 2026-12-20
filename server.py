@@ -74,7 +74,18 @@ async def api_story(r):
     s = await K.S.find_one_and_update({"_id": r.match_info["c"]}, {"$inc": {"views": 1}}, projection={"photo": 0})
     if not s: return J({}, status=404)
     s["buttons"] = [{"t": b["t"], "u": b.get("u", ""), "i": i, "file": "f" in b} for i, b in enumerate(s["buttons"])]
+    u = verify(r.headers.get("X-Init", ""))
+    s["following"] = bool(u) and await K.is_following(u["id"], r.match_info["c"])
+    s["followers"] = await K.FOL.count_documents({"code": r.match_info["c"]})
     return J(out(s))
+
+async def api_follow(r):
+    u = verify(r.headers.get("X-Init", ""))
+    if not u: return J({}, status=401)
+    b = await r.json(); code = str(b.get("code", "")); on = bool(b.get("on"))
+    if not await K.S.find_one({"_id": code}, {"_id": 1}): return J({}, status=404)
+    await K.set_follow(u["id"], code, on)
+    return J({"following": on, "followers": await K.FOL.count_documents({"code": code})})
 
 async def api_me(r):
     u = verify(r.headers.get("X-Init", ""))
@@ -162,7 +173,7 @@ def make_app():
                     web.get("/health", lambda r: web.Response(text="ok")),
                     web.static("/static", os.path.join(ROOT, "app")),
                     web.get("/api/stories", api_list), web.get("/api/home", api_home), web.get("/api/story/{c}", api_story),
-                    web.get("/api/me", api_me), web.post("/api/theme", api_theme),
+                    web.get("/api/me", api_me), web.post("/api/follow", api_follow), web.post("/api/theme", api_theme),
                     web.get("/photo/{c}", photo_route),
                     web.get("/player", lambda r: web.FileResponse(PLAYER)),
                     web.get("/api/play", api_play), web.get("/stream/{t}/{i}", stream_route)])

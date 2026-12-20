@@ -11,7 +11,7 @@ from ui import sc, T, bq, panel
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
 S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
-VER, ST, IDX, PAY, STR = db.verify, db.stats, db.idxm, db.pay, db.stream   # verification tokens, daily stats, media seen in the index channel
+VER, ST, IDX, PAY, STR, FOL = db.verify, db.stats, db.idxm, db.pay, db.stream, db.follows   # verification tokens, daily stats, media seen in the index channel
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
 KB = {}                         # uid -> parts keyboard state
@@ -25,6 +25,7 @@ CFG = {"autodel": 86400,        # SECONDS after which search results are deleted
        #   valid_s = seconds of free access after the LAST step
        "files": {"db": 0, "protect": False, "ttl_s": 1800},   # DB/index channel id, protect content, delete-after SECONDS (0 = never)
        "premium": {"on": True, "plans": [], "upi": "", "qr": "",          # plans: [{"id","name","days","price"}]
+                   "remind": True,
                    "details": "⏭ No verification links, ever\n📤 Forwarding and saving allowed\n♾ Files stay in your chat (no auto-delete)\n🎬 Streaming player with speed control and sleep timer",
                    "perks": {"skipver": True, "fwd": True, "nodel": False, "stream": True}},
        "autorefresh": True}                                  # edit old group/channel posts when a story changes
@@ -108,9 +109,10 @@ def cap(s):
              p=h(s["platform"]), l=h(s["lang"]), st=sc(state), r=s["released"], t=s["total"])
     return f"🎧 <b>{h(s['name'])}</b>\n\n{bq(info)}\n\n{bq('📖 ' + h(d), True)}"
 
-def story_kb(s):
+def story_kb(s, following=False):
     rows = [[B("📱 Open in Mini App", w=f"{C.BASE_URL}/app?s={s['_id']}", style="primary")]]
     if s["buttons"]: rows.append([B("📥 Get Episodes", "ge:" + s["_id"], style="success")])    # the episode keyboard opens only on tap
+    rows.append([B("🔕 Unfollow Story", "uf:" + s["_id"], style="danger") if following else B("🔔 Follow Story", "fo:" + s["_id"], style="primary")])
     return IK(rows)
 
 def group_kb(s):
@@ -205,13 +207,68 @@ async def init():
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
     for k, d in {"skipver": True, "fwd": True, "nodel": False, "stream": True}.items(): CFG["premium"]["perks"].setdefault(k, d)
-    await U.create_index("pu")
+    await U.create_index("pu"); await FOL.create_index("code"); await FOL.create_index("uid")
     v, f = CFG["verify"], CFG["files"]                  # old settings stored hours / minutes: convert once
     if "hours" in v: v["valid_s"] = int(v.pop("hours") * 3600)
     if "ttl" in f: f["ttl_s"] = int(f.pop("ttl") * 60)
     v["steps"] = min(3, max(1, int(v.get("steps", 1)))); v["gaps"] = (list(v.get("gaps", [])) + [0, 0])[:2]
     await VER.create_index("at", expireAfterSeconds=86400)
     x = await SET.find_one({"_id": "autorefresh"}); CFG["autorefresh"] = x["v"] if x else True
+
+# ---------- follow story ----------
+async def is_following(uid, code): return bool(await FOL.find_one({"_id": f"{uid}:{code}"}, {"_id": 1}))
+
+async def set_follow(uid, code, on):
+    if on: await FOL.update_one({"_id": f"{uid}:{code}"}, {"$set": {"uid": uid, "code": code, "at": time.time()}}, upsert=True)
+    else: await FOL.delete_one({"_id": f"{uid}:{code}"})
+
+async def notify_followers(code, labels):
+    """DM everyone who follows the story: new part(s) were added"""
+    s = await S.find_one({"_id": code}, {"photo": 0})
+    if not s or not labels: return
+    names = "\n".join(T("🆕 <b>{l}</b>", l=html.escape(x)) for x in labels[:6]) + (T("\n… and {n} more", n=len(labels) - 6) if len(labels) > 6 else "")
+    text = panel("🔔 New Episode Added", f"🎧 <b>{html.escape(s['name'])}</b>\n{names}\n" + T("🎞 Episodes: {r}/{t}", r=s["released"], t=s["total"]),
+                 T("You get this because you follow this story."))
+    kb = {"inline_keyboard": [[{"text": sc("📖 Open Story"), "style": "success", "callback_data": "st:" + code}],
+                              [{"text": sc("🔕 Unfollow"), "style": "danger", "callback_data": f"uf:{code}:n"}]]}
+    sent = gone = 0
+    async for f in FOL.find({"code": code}, {"uid": 1}):
+        for _ in range(2):
+            r = await tg("sendMessage", chat_id=f["uid"], text=text, parse_mode="HTML", reply_markup=kb)
+            if r.get("error_code") == 429: await asyncio.sleep(r.get("parameters", {}).get("retry_after", 3) + 1); continue
+            break
+        if r.get("ok"): sent += 1
+        elif r.get("error_code") in (400, 403): await FOL.delete_one({"_id": f["_id"]}); gone += 1     # blocked the bot / deleted account
+        await asyncio.sleep(0.05)
+    await log(f"#follow_alert\n📖 {s['name']}\n🆕 {', '.join(labels)}\n📤 Sent: {sent}   🚫 Removed (blocked): {gone}")
+
+# ---------- premium expiry reminders ----------
+async def _remind(flt, flag, kind):
+    now = time.time()
+    async for u in U.find({**flt, "$expr": {"$ne": ["$" + flag, "$pu"]}}, {"pu": 1}).limit(500):
+        until = u["pu"]; days = max(1, -(-int(until - now) // 86400))
+        if kind == "soon":
+            txt = panel("⏳ Premium Expiring Soon", T("Your premium ends in <b>{n}</b> day(s).\n🕒 <b>Ends:</b> {u}", n=days, u=fmt_ist(until)),
+                        T("Renew now to keep skipping verification, streaming and your other perks."))
+        else:
+            txt = panel("⌛ Premium Expired", T("Your premium plan ended on {u}.", u=fmt_ist(until)), T("Renew to get your perks back."))
+        mark = {flag: until, **({"pr3": until} if flag == "pr1" else {})}
+        await U.update_one({"_id": u["_id"]}, {"$set": mark})         # marked first: never reminded twice for the same expiry
+        try: await bot.send_message(u["_id"], txt, reply_markup=IK([[B("💎 Renew Premium", "pu:new", style="success")]]))
+        except Exception: pass
+        await asyncio.sleep(0.05)
+
+async def premium_reminders():
+    while True:
+        try:
+            p = CFG["premium"]
+            if p["on"] and p.get("remind", True):
+                now = time.time()
+                await _remind({"pu": {"$gt": now, "$lte": now + 86400}}, "pr1", "soon")             # last day
+                await _remind({"pu": {"$gt": now + 86400, "$lte": now + 3 * 86400}}, "pr3", "soon")  # 3 days before
+                await _remind({"pu": {"$gt": now - 86400, "$lte": now}}, "pre", "expired")          # just expired
+        except Exception: logging.exception("premium_reminders")
+        await asyncio.sleep(1800)
 
 # ---------- premium ----------
 async def is_premium(uid):
@@ -337,10 +394,11 @@ async def send_story(m, code, group=False, auto=False, user=None):
         if not group: await m.reply(T("❌ Story not found."), parse_mode=ParseMode.HTML)
         return
     bg(_bump(code))
-    x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
-                            reply_markup=group_kb(s) if group else story_kb(s))
-    if auto: keep(x)                                        # no episode keyboard yet: the user opens it with "Get Episodes"
     u = user or m.from_user
+    following = bool(u) and not group and await is_following(u.id, code)
+    x = await m.reply_photo(s["photo"], caption=cap(s), parse_mode=ParseMode.HTML,
+                            reply_markup=group_kb(s) if group else story_kb(s, following))
+    if auto: keep(x)                                        # no episode keyboard yet: the user opens it with "Get Episodes"
     if u and not u.is_bot:        # anonymous admins / channel posts in groups have no user to count
         bg(track(u, s, f"group {m.chat.title}" if group else "bot"))
 
