@@ -8,6 +8,7 @@ try:
 except ImportError:
     _dumps = lambda o: json.dumps(o, default=str)
 import config as C, core as K
+import stream as ST
 
 pc = {}
 ROOT = os.path.dirname(os.path.abspath(__file__))     # app/ is found even when the bot is started from another folder
@@ -70,6 +71,47 @@ async def photo_route(r):
         pc[c] = (await K.bot.download_media(s["photo"], in_memory=True)).getvalue()
     return web.Response(body=pc[c], content_type="image/jpeg", headers={"Cache-Control": "public,max-age=86400"})
 
+# ---------- premium streaming ----------
+PLAYER = os.path.join(ROOT, "app", "player.html")
+
+async def api_play(r):
+    d = await ST.check(r.query.get("t", ""))
+    if not d: return J({"err": "premium"}, status=403)
+    tracks = []
+    for n, mid in enumerate(d["items"]):
+        i = await ST.media_info(mid)
+        if i: tracks.append({"i": n, "kind": i["kind"], "mime": i["mime"], "dur": i["dur"], "name": i["name"]})
+    s = await K.S.find_one({"_id": d["code"]}, {"name": 1, "buttons": 1}) or {}
+    part = s["buttons"][d["idx"]]["t"] if s.get("buttons") and d["idx"] < len(s["buttons"]) else ""
+    return J({"title": s.get("name", ""), "part": part, "cover": f"/photo/{d['code']}", "tracks": tracks})
+
+async def stream_route(r):
+    d = await ST.check(r.match_info["t"])
+    if not d: return web.Response(status=403, text="premium required")
+    try: mid = d["items"][int(r.match_info["i"])]
+    except (ValueError, IndexError): return web.Response(status=404)
+    info, msg = await ST.media_info(mid), await ST.media_msg(mid)
+    if not (info and msg): return web.Response(status=404)
+    size = info["size"]
+    try: start, end, partial = ST.parse_range(r.headers.get("Range"), size)
+    except ValueError: return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
+    h = {"Content-Type": info["mime"], "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
+    if size: h["Content-Length"] = str(end - start + 1)
+    if partial: h["Content-Range"] = f"bytes {start}-{end}/{size}"
+    resp = web.StreamResponse(status=206 if partial else 200, headers=h)
+    await resp.prepare(r)
+    if r.method == "HEAD": return resp
+    skip, left = start % ST.CH, (end - start + 1) if size else None
+    try:
+        async for chunk in K.bot.stream_media(msg, offset=start // ST.CH):
+            if skip: chunk, skip = chunk[skip:], 0
+            if left is not None:
+                chunk = chunk[:left]; left -= len(chunk)
+            await resp.write(chunk)
+            if left is not None and left <= 0: break
+    except (ConnectionResetError, ConnectionError): pass       # the player closed the connection (seeking): normal
+    return resp
+
 @web.middleware
 async def errs(request, handler):
     try:
@@ -90,5 +132,7 @@ def make_app():
                     web.static("/static", os.path.join(ROOT, "app")),
                     web.get("/api/stories", api_list), web.get("/api/story/{c}", api_story),
                     web.get("/api/me", api_me), web.post("/api/theme", api_theme),
-                    web.get("/photo/{c}", photo_route)])
+                    web.get("/photo/{c}", photo_route),
+                    web.get("/player", lambda r: web.FileResponse(PLAYER)),
+                    web.get("/api/play", api_play), web.get("/stream/{t}/{i}", stream_route)])
     return app

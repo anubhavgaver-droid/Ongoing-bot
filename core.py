@@ -11,7 +11,7 @@ from ui import sc, T, bq, panel
 
 db = AsyncIOMotorClient(C.MONGO_URI).storybot
 S, U, V, SET, DEL = db.stories, db.users, db.views, db.settings, db.dels
-VER, ST, IDX, PAY = db.verify, db.stats, db.idxm, db.pay   # verification tokens, daily stats, media seen in the index channel
+VER, ST, IDX, PAY, STR = db.verify, db.stats, db.idxm, db.pay, db.stream   # verification tokens, daily stats, media seen in the index channel
 bot = None                      # set by bot.py
 st, sr = {}, {}                 # admin flow state, private search state
 KB = {}                         # uid -> parts keyboard state
@@ -25,8 +25,8 @@ CFG = {"autodel": 86400,        # SECONDS after which search results are deleted
        #   valid_s = seconds of free access after the LAST step
        "files": {"db": 0, "protect": False, "ttl_s": 1800},   # DB/index channel id, protect content, delete-after SECONDS (0 = never)
        "premium": {"on": True, "plans": [], "upi": "", "qr": "",          # plans: [{"id","name","days","price"}]
-                   "details": "⏭ No verification links, ever\n📤 Forwarding and saving allowed\n♾ Files stay in your chat (no auto-delete)",
-                   "perks": {"skipver": True, "fwd": True, "nodel": False}},
+                   "details": "⏭ No verification links, ever\n📤 Forwarding and saving allowed\n♾ Files stay in your chat (no auto-delete)\n🎬 Streaming player with speed control and sleep timer",
+                   "perks": {"skipver": True, "fwd": True, "nodel": False, "stream": True}},
        "autorefresh": True}                                  # edit old group/channel posts when a story changes
 
 async def save_cfg(key): await SET.update_one({"_id": key}, {"$set": {"v": CFG[key]}}, upsert=True)
@@ -197,13 +197,14 @@ async def init():
     await S.create_index("updated"); await S.create_index("views")
     await DEL.create_index("at")
     await IDX.create_index("at", expireAfterSeconds=172800)
+    await STR.create_index("at", expireAfterSeconds=172800)
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
     x = await SET.find_one({"_id": "autodel"})
     CFG["autodel"] = (x.get("s") if x.get("s") is not None else x.get("h", 24) * 3600) if x else 86400   # old docs stored hours
     for k in ("verify", "files", "premium"):
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
-    for k, d in {"skipver": True, "fwd": True, "nodel": False}.items(): CFG["premium"]["perks"].setdefault(k, d)
+    for k, d in {"skipver": True, "fwd": True, "nodel": False, "stream": True}.items(): CFG["premium"]["perks"].setdefault(k, d)
     await U.create_index("pu")
     v, f = CFG["verify"], CFG["files"]                  # old settings stored hours / minutes: convert once
     if "hours" in v: v["valid_s"] = int(v.pop("hours") * 3600)
