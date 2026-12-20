@@ -130,7 +130,10 @@ async def admin_cb(c, q):
     if d == "pm:tg": P()["on"] = not P()["on"]; await K.save_cfg("premium"); return await edit(await menu_txt(), menu_kb())
     if d == "pm:add": await q.answer(); return await prompt(uid, "pmid", T("➕ Send the user's Telegram ID."))
     if d == "pm:rm": await q.answer(); return await prompt(uid, "pmrm", T("➖ Send the Telegram ID of the user to remove."))
-    if p[1] == "ac": await q.answer(); return await prompt(uid, "pmdur", T("✏️ Send the duration, for example <code>30d</code> or <code>90d</code>."), uid=int(p[2]))
+    if p[1] == "ac":
+        await q.answer()
+        st[uid] = {"step": "pmdur", "uid": int(p[2])}
+        return await prompt(uid, "pmdur", T("✏️ Send the duration, for example <code>30d</code> or <code>90d</code>."))
     if p[1] == "ad":
         until = await give(int(p[2]), int(p[3]) * DAY)
         return await edit(panel("✅ Premium Added", T("User: <code>{u}</code>\n⏳ Valid till: <b>{t}</b>", u=p[2], t=K.fmt_ist(until))), IK([BACK("pm:menu", "« Premium Menu")]))
