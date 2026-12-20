@@ -56,6 +56,9 @@ async def start(c, m):
             _, code, i = arg.split("_"); return await request(u.id, code, int(i))
         if arg.startswith("s_"):
             return await send_story(m, arg[2:])
+        if arg == "premium":                           # "Get Premium" from the Mini App profile
+            from plugins.premium import user_screen
+            txt, kb = await user_screen(u.id); return await m.reply(txt, reply_markup=kb)
         if arg.startswith("ep_"):                      # "Get Episodes" from the Mini App: open the episode keyboard right away
             s = await S.find_one({"_id": arg[3:]})
             return keep(await send_parts(m, s)) if s else await m.reply(T("❌ Story not found."))
