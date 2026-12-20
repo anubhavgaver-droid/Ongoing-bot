@@ -19,7 +19,7 @@ const T = {
     tgLatest: "Latest", tgTrending: "Trending", tgOngoing: "Ongoing", tgCompleted: "Completed",
     pTitle: "Premium", pOn: "Premium Active", pLeft: "days left", pValid: "Valid till", pOff: "Go Premium",
     pDesc: "No verification, streaming player, forwarding allowed and more.", pBtn: "Get Premium",
-    opened: "Stories opened", member: "Member since", days: "Days with us", appear: "Appearance", openBot: "Open Bot", free: "Free member" },
+    opened: "Stories opened", follow: "Follow", following: "Following", fnote: "Get a Telegram alert for every new episode", member: "Member since", days: "Days with us", appear: "Appearance", openBot: "Open Bot", free: "Free member" },
   hi: { hi: "नमस्ते", sub: "आज क्या सुनना है?", latest: "नई कहानी", trend: "ट्रेंडिंग", fresh: "नई और जारी कहानियाँ",
     none: "अभी कोई कहानी नहीं है", search: "कहानी खोजें…", nf: "कुछ नहीं मिला", ongoing: "जारी", done: "पूरी", ep: "एपिसोड",
     home: "होम", explore: "खोजें", profile: "प्रोफ़ाइल", theme: "थीम", lang: "भाषा", joined: "जुड़े",
@@ -29,7 +29,7 @@ const T = {
     tgLatest: "नई", tgTrending: "ट्रेंडिंग", tgOngoing: "जारी", tgCompleted: "पूरी",
     pTitle: "प्रीमियम", pOn: "प्रीमियम चालू", pLeft: "दिन बाकी", pValid: "वैधता", pOff: "प्रीमियम लें",
     pDesc: "वेरिफिकेशन नहीं, स्ट्रीमिंग प्लेयर, फ़ॉरवर्डिंग की अनुमति और बहुत कुछ।", pBtn: "प्रीमियम लें",
-    opened: "सुनी कहानियाँ", member: "सदस्य बने", days: "साथ के दिन", appear: "रूप-रंग", openBot: "बोट खोलें", free: "फ्री सदस्य" }
+    opened: "सुनी कहानियाँ", follow: "फ़ॉलो करें", following: "फ़ॉलो किया ✓", fnote: "हर नए एपिसोड पर Telegram अलर्ट पाएँ", member: "सदस्य बने", days: "साथ के दिन", appear: "रूप-रंग", openBot: "बोट खोलें", free: "फ्री सदस्य" }
 };
 let L = "en", me = {}, tab = "home", timer;
 try { L = localStorage.getItem("lang") || "en"; } catch (e) {}
@@ -173,8 +173,18 @@ async function openStory(id) {
     : `<button class=ep onclick="tg.openLink('${esc(b.u)}')">▶ ${esc(b.t)}</button>`).join("");
   sh.innerHTML = `<img class=po src="${img(id)}"><div class=pad><h1>${esc(s.name)}</h1>
     <p class=meta>${esc(s.platform)} · ${esc(s.lang)} · ${status(s)} · ${s.released}/${s.total} ${t("ep")} · ${s.views} ${t("views")}</p>
-    <p>${esc(s.desc)}</p>${eps}<button class=go onclick="share('${id}')">${t("shareS")}</button></div>
+    <p>${esc(s.desc)}</p>
+    <button id=fol class="fol ${s.following ? "a" : ""}" data-on="${s.following ? 1 : 0}" onclick="toggleFollow('${id}')"></button><small class=fnote>${t("fnote")}</small>
+    ${eps}<button class=go onclick="share('${id}')">${t("shareS")}</button></div>
     ${s.buttons.length ? `<div class=getbar><button class="getep" onclick="getEpisodes('${id}')">📥 ${t("getEp")}</button></div>` : ""}`;
+  $("#fol").textContent = folLabel(s.following, s.followers);
+}
+const folLabel = (on, n) => (on ? "🔔 " + t("following") : "🔕 " + t("follow")) + (n ? ` · ${n}` : "");
+async function toggleFollow(id) {
+  const b = $("#fol"), on = b.dataset.on !== "1";
+  b.dataset.on = on ? 1 : 0; b.classList.toggle("a", on); b.textContent = folLabel(on, 0);            // instant feedback
+  try { const r = await api("follow", { method: "POST", body: JSON.stringify({ code: id, on }) }); b.textContent = folLabel(r.following, r.followers); tg.HapticFeedback && tg.HapticFeedback.impactOccurred("light"); }
+  catch (e) { b.dataset.on = on ? 0 : 1; b.classList.toggle("a", !on); b.textContent = folLabel(!on, 0); }
 }
 // opens the bot chat; the episode keyboard appears there only after this tap
 function getEpisodes(id) { tg.openTelegramLink(`${me.bot}?start=ep_${id}`); setTimeout(() => tg.close(), 250); }
