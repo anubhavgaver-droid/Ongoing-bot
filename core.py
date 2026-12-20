@@ -66,7 +66,7 @@ def fmt_dur(sec):
 _tasks = set()
 def bg(coro):
     """fire-and-forget that keeps a reference (Python may otherwise drop a running task)"""
-    t = asyncio.create_task(coro); _tasks.add(t); t.add_done_callback(_tasks.discard); return t
+    t = asyncio.ensure_future(coro); _tasks.add(t); t.add_done_callback(_tasks.discard); return t      # ensure_future accepts coroutines AND Motor's Future results
 
 async def _flow(_, __, m): return bool(m.from_user) and m.from_user.id in st
 async def _owner(_, __, m): return bool(m.from_user) and m.from_user.id == C.OWNER_ID
