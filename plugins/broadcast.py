@@ -34,7 +34,7 @@ async def bc_capture(m, s):
     BC["draft"] = {"chat": m.chat.id, "mid": m.id, "aud": aud}
     n = (await counts())[aud]
     await m.reply(panel("📣 Ready to Send", T("Audience: <b>{a}</b>\n👥 Recipients: <b>{n}</b>", a=T(AUD[aud]), n=n), T("The message above will be sent exactly as it is.")),
-                  reply_markup=IK([[B(f"✅ Send to {n} Users", "bc:go")], [B("❌ Cancel", "bc:x")]]), quote=True)
+                  reply_markup=IK([[B(f"✅ Send to {n} Users", "bc:go")], [B("❌ Cancel", "bc:x")]]))
 
 def bar(done, total):
     n = 0 if not total else int(done / total * 10); return "▰" * n + "▱" * (10 - n) + f" {0 if not total else int(done / total * 100)}%"
