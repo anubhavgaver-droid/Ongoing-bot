@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Premium Player</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&family=Cormorant+Garamond:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{--wood:#1a110b;--wood2:#26180f;--card:#2d1d12;--line:#4a3320;--cream:#f3e7d0;--mute:#b9a583;--brass:#c9a24d;--brass2:#e6c978;--wine:#7a2f2f;--ok:#7aa05a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--wood);color:var(--cream);font-family:'Cormorant Garamond',Georgia,serif}
+body{min-height:100vh;background:radial-gradient(120% 70% at 50% 0,#3a2615 0,var(--wood) 60%);padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px)}
+.wrap{max-width:520px;margin:0 auto;padding:14px 18px}
+h1,h2,.title{font-family:'Playfair Display',Georgia,serif}
+.eyebrow{text-align:center;letter-spacing:.35em;font-size:11px;color:var(--brass);text-transform:uppercase;margin:6px 0 14px}
+.eyebrow:before,.eyebrow:after{content:"";display:inline-block;width:34px;height:1px;background:var(--brass);vertical-align:middle;margin:0 10px;opacity:.6}
+
+/* ---- turntable ---- */
+.deck{position:relative;margin:4px auto 18px;width:min(78vw,300px);aspect-ratio:1}
+.vinyl{position:absolute;inset:0;border-radius:50%;
+  background:repeating-radial-gradient(circle at 50% 50%,#0b0705 0 2px,#17100b 2px 4px),#0b0705;
+  box-shadow:0 0 0 6px #3b2819,0 0 0 8px var(--brass),0 18px 40px rgba(0,0,0,.6);animation:spin 7s linear infinite;animation-play-state:paused}
+.vinyl.on{animation-play-state:running}
+.vinyl:after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 20deg,transparent 0 20%,rgba(255,255,255,.08) 25%,transparent 30% 70%,rgba(255,255,255,.08) 75%,transparent 80%)}
+.label{position:absolute;inset:30%;border-radius:50%;background:#6b3b1d center/cover;box-shadow:0 0 0 3px var(--brass),inset 0 0 12px rgba(0,0,0,.6)}
+.spindle{position:absolute;left:50%;top:50%;width:9px;height:9px;margin:-4.5px;border-radius:50%;background:var(--brass2);box-shadow:0 0 0 2px #2a1a0e;z-index:2}
+@keyframes spin{to{transform:rotate(360deg)}}
+.vid{display:none;border:2px solid var(--brass);border-radius:10px;overflow:hidden;box-shadow:0 0 0 6px #3b2819,0 18px 40px rgba(0,0,0,.6);margin:6px 8px 20px;background:#000}
+.vid video{width:100%;display:block;max-height:46vh;background:#000}
+body.video .deck{display:none}body.video .vid{display:block}
+audio,video#v{display:none}body.video video#v{display:block}
+
+/* ---- titles ---- */
+.title{font-size:24px;text-align:center;margin:0;line-height:1.2;font-weight:700}
+.sub{text-align:center;color:var(--mute);font-size:17px;margin:4px 0 0;font-style:italic}
+.rule{height:1px;background:linear-gradient(90deg,transparent,var(--brass),transparent);margin:16px 0;opacity:.7}
+
+/* ---- seek ---- */
+.times{display:flex;justify-content:space-between;font-size:15px;color:var(--mute);font-variant-numeric:tabular-nums;margin-top:4px;letter-spacing:.04em}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:5px;background:linear-gradient(90deg,var(--brass) var(--p,0%),#4a3320 var(--p,0%))}
+input[type=range]::-moz-range-track{height:5px;border-radius:5px;background:#4a3320}
+input[type=range]::-moz-range-progress{height:5px;border-radius:5px;background:var(--brass)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6.5px;border-radius:50%;background:radial-gradient(circle at 35% 30%,var(--brass2),var(--brass) 60%,#8a6a22);border:1px solid #2a1a0e;box-shadow:0 2px 6px rgba(0,0,0,.6)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--brass);border:1px solid #2a1a0e}
+
+/* ---- transport ---- */
+.tp{display:flex;align-items:center;justify-content:center;gap:14px;margin:14px 0 4px}
+.b{border:1px solid var(--line);background:linear-gradient(#35230f,#27190d);color:var(--cream);border-radius:50%;width:50px;height:50px;font-size:19px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08);cursor:pointer}
+.b:active{transform:translateY(1px);box-shadow:inset 0 2px 6px rgba(0,0,0,.6)}
+.b small{display:block;font-size:10px;margin-top:-3px;color:var(--brass);font-family:Georgia,serif}
+.b.sk{flex-direction:column;line-height:1}
+.play{width:74px;height:74px;font-size:28px;color:#2a1a0e;background:radial-gradient(circle at 35% 30%,var(--brass2),var(--brass) 65%,#8a6a22);border:2px solid #6b4f1c}
+.b[disabled]{opacity:.35}
+
+/* ---- panels ---- */
+.card{background:linear-gradient(180deg,var(--card),var(--wood2));border:1px solid var(--line);border-radius:14px;padding:14px 14px 16px;margin-top:14px;box-shadow:0 8px 20px rgba(0,0,0,.35)}
+.card h2{margin:0 0 10px;font-size:15px;letter-spacing:.18em;text-transform:uppercase;color:var(--brass);display:flex;justify-content:space-between;align-items:center}
+.card h2 span{font-family:'Cormorant Garamond',serif;letter-spacing:.02em;text-transform:none;color:var(--cream);font-size:22px;font-weight:600}
+.row{display:flex;align-items:center;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{border:1px solid var(--line);background:#20140b;color:var(--cream);padding:7px 13px;border-radius:999px;font:600 16px 'Cormorant Garamond',serif;cursor:pointer}
+.chip.a{background:var(--brass);color:#2a1a0e;border-color:var(--brass2)}
+.mini{width:40px;height:40px;font-size:22px;flex:none}
+.note{color:var(--mute);font-size:15px;margin:10px 0 0;min-height:20px}
+.custom{display:flex;gap:8px;margin-top:12px}
+.custom input{flex:1;min-width:0;background:#20140b;border:1px solid var(--line);border-radius:10px;color:var(--cream);padding:9px 12px;font:600 17px 'Cormorant Garamond',serif}
+.custom button{background:var(--wine);border:1px solid #a24a4a;color:var(--cream);border-radius:10px;padding:0 16px;font:600 16px 'Cormorant Garamond',serif}
+.list{margin:0;padding:0;list-style:none}
+.list li{display:flex;gap:10px;align-items:center;padding:11px 8px;border-bottom:1px solid #3a2616;cursor:pointer;font-size:18px}
+.list li:last-child{border:0}
+.list li .n{width:22px;color:var(--brass);font-family:'Playfair Display',serif;font-size:14px}
+.list li.a{color:var(--brass2)}
+.list li .d{margin-left:auto;color:var(--mute);font-size:15px;font-variant-numeric:tabular-nums}
+.foot{text-align:center;color:#7d6a4c;font-size:13px;letter-spacing:.2em;text-transform:uppercase;margin-top:22px}
+.gate{min-height:80vh;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:30px}
+.gate h1{font-size:26px;margin:0}.gate p{color:var(--mute);font-size:19px;margin:0}
+.gate button{margin-top:14px;background:var(--brass);color:#2a1a0e;border:0;border-radius:12px;padding:12px 26px;font:700 18px 'Playfair Display',serif}
+body.locked .wrap{display:none}body.locked .gate{display:flex}
+</style>
+</head>
+<body>
+<div class="gate"><div style="font-size:46px">🔒</div><h1 id="gt">Premium required</h1><p id="gp">This player is only for active premium members.</p><button onclick="closeApp()">Close</button></div>
+
+<div class="wrap">
+  <div class="eyebrow">Now Playing</div>
+
+  <div class="deck"><div class="vinyl" id="vinyl"><div class="label" id="label"></div></div><div class="spindle"></div></div>
+  <div class="vid"><video id="v" playsinline preload="metadata" controlslist="nodownload"></video></div>
+  <audio id="a" preload="metadata" style="display:none"></audio>
+
+  <h1 class="title" id="title">—</h1>
+  <p class="sub" id="part">&nbsp;</p>
+
+  <div class="rule"></div>
+
+  <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="Seek">
+  <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+
+  <div class="tp">
+    <button class="b" id="prev" title="Previous">⏮</button>
+    <button class="b sk" id="back" title="Back 10 seconds">↺<small>10</small></button>
+    <button class="b play" id="pp" title="Play / Pause">▶</button>
+    <button class="b sk" id="fwd" title="Forward 10 seconds">↻<small>10</small></button>
+    <button class="b" id="next" title="Next">⏭</button>
+  </div>
+
+  <div class="card">
+    <h2>Playback Speed <span id="spv">1.00×</span></h2>
+    <div class="row">
+      <button class="b mini" id="spm" aria-label="Slower">−</button>
+      <input type="range" id="sp" min="0.5" max="3" step="0.05" value="1" aria-label="Speed">
+      <button class="b mini" id="spp" aria-label="Faster">+</button>
+    </div>
+    <div class="chips" id="spchips"></div>
+  </div>
+
+  <div class="card">
+    <h2>Sleep Timer <span id="slv">Off</span></h2>
+    <div class="chips" id="slchips"></div>
+    <div class="custom"><input id="slc" type="number" inputmode="numeric" min="1" max="720" placeholder="Custom minutes"><button id="slb">Set</button></div>
+    <p class="note" id="slnote">Playback fades out and stops when the timer ends.</p>
+  </div>
+
+  <div class="card" id="plcard" style="display:none">
+    <h2>Playlist <span id="plc"></span></h2>
+    <ul class="list" id="pl"></ul>
+  </div>
+
+  <div class="foot">Premium · Classic Player</div>
+</div>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor("#1a110b"); tg.setBackgroundColor("#1a110b"); } catch (e) {} }
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search), TOKEN = q.get("t") || "";
+const closeApp = () => (tg ? tg.close() : history.back());
+let v = $("a"), tracks = [], cur = 0, meta = {}, seeking = false;
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
+                set(k, x) { try { localStorage.setItem(k, JSON.stringify(x)); } catch (e) {} } };
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function lock(t, p) { $("gt").textContent = t; $("gp").textContent = p; document.body.classList.add("locked"); }
+
+/* ------------------------------------------------ load */
+async function boot() {
+  if (!TOKEN) return lock("Link not valid", "Open the player from the Stream button in the bot.");
+  let r;
+  try { r = await fetch("/api/play?t=" + encodeURIComponent(TOKEN)); } catch (e) { return lock("No connection", "Check your internet and try again."); }
+  if (r.status === 403) return lock("Premium required", "This player is only for active premium members, or the link has expired. Open the file again from the bot.");
+  if (!r.ok) return lock("Something went wrong", "Please try again in a moment.");
+  meta = await r.json(); tracks = meta.tracks || [];
+  if (!tracks.length) return lock("Nothing to play", "This file cannot be streamed.");
+  $("title").textContent = meta.title || "Now Playing"; $("part").textContent = meta.part || "";
+  $("label").style.backgroundImage = `url(${meta.cover})`;
+  buildList(); buildChips();
+  const want = parseInt(q.get("i") || "0", 10);
+  load(Math.max(0, Math.min(tracks.length - 1, isNaN(want) ? 0 : want)), true);
+  const sp = store.get("speed", 1); setSpeed(sp);
+}
+
+function buildList() {
+  $("plcard").style.display = tracks.length > 1 ? "block" : "none"; $("plc").textContent = tracks.length + " files";
+  $("pl").innerHTML = tracks.map((t, n) => `<li data-n="${n}"><span class="n">${n + 1}</span><span>${esc(t.name || "Track " + (n + 1))}</span><span class="d">${t.dur ? fmt(t.dur) : ""}</span></li>`).join("");
+  $("pl").onclick = e => { const li = e.target.closest("li"); if (li) load(+li.dataset.n); };
+}
+function markList() { document.querySelectorAll("#pl li").forEach(li => li.classList.toggle("a", +li.dataset.n === cur)); }
+
+function load(n, soft) {
+  cur = n; const t = tracks[n];
+  const isVid = t.kind === "video", el = isVid ? $("v") : $("a");
+  if (v !== el) { try { v.pause(); } catch (e) {} v.removeAttribute("src"); v.load(); bindEvents(el); v = el; }
+  document.body.classList.toggle("video", isVid);
+  v.src = `/stream/${encodeURIComponent(TOKEN)}/${t.i}`;
+  v.playbackRate = speed; v.preservesPitch = v.mozPreservesPitch = v.webkitPreservesPitch = true;
+  $("seek").value = 0; paint(); $("dur").textContent = t.dur ? fmt(t.dur) : "0:00";
+  if (tracks.length > 1) $("part").textContent = (meta.part ? meta.part + " · " : "") + (t.name || "Track " + (n + 1));
+  const pos = store.get("pos:" + TOKEN.slice(0, 8) + ":" + n, 0);
+  if (pos > 5) v.addEventListener("loadedmetadata", () => { if (pos < v.duration - 5) v.currentTime = pos; }, { once: true });
+  markList(); mediaSession(t);
+  if (!soft) play(); else play(true);
+}
+
+/* ------------------------------------------------ transport */
+async function play(quiet) { try { v.volume = 1; await v.play(); } catch (e) { if (!quiet) console.log(e); } }
+function toggle() { v.paused ? play() : v.pause(); }
+function skip(d) { if (v.duration) v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + d)); }
+function go(d) { const n = cur + d; if (n >= 0 && n < tracks.length) load(n); }
+$("pp").onclick = toggle; $("back").onclick = () => skip(-10); $("fwd").onclick = () => skip(10);
+$("prev").onclick = () => (v.currentTime > 5 ? (v.currentTime = 0) : go(-1)); $("next").onclick = () => go(1);
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.code === "Space") { e.preventDefault(); toggle(); } else if (e.code === "ArrowRight") skip(10); else if (e.code === "ArrowLeft") skip(-10);
+});
+
+function bindEvents(el) {
+  el.ontimeupdate = () => {
+    if (!seeking && el.duration) { $("seek").value = el.currentTime / el.duration * 1000; paint(); }
+    $("cur").textContent = fmt(el.currentTime); if (el.duration) $("dur").textContent = fmt(el.duration);
+    if (Math.floor(el.currentTime) % 5 === 0) store.set("pos:" + TOKEN.slice(0, 8) + ":" + cur, el.currentTime);
+  };
+  el.onplay = () => { $("pp").textContent = "❚❚"; $("vinyl").classList.add("on"); };
+  el.onpause = () => { $("pp").textContent = "▶"; $("vinyl").classList.remove("on"); };
+  el.onended = () => {
+    store.set("pos:" + TOKEN.slice(0, 8) + ":" + cur, 0);
+    if (sleep.eot) return endSleep("Stopped at the end of the track.");
+    if (cur < tracks.length - 1) load(cur + 1);
+  };
+  el.onerror = () => { $("part").textContent = "This format cannot be played on this device."; };
+  el.onratechange = () => {};
+}
+function paint() { const s = $("seek"); s.style.setProperty("--p", (s.value / 10) + "%"); }
+$("seek").oninput = e => { seeking = true; paint(); if (v.duration) $("cur").textContent = fmt(e.target.value / 1000 * v.duration); };
+$("seek").onchange = e => { if (v.duration) v.currentTime = e.target.value / 1000 * v.duration; seeking = false; };
+
+/* ------------------------------------------------ speed 0.5x - 3x */
+let speed = 1;
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+function setSpeed(x) {
+  speed = Math.round(Math.max(0.5, Math.min(3, x)) * 100) / 100;
+  v.playbackRate = speed; $("sp").value = speed; $("spv").textContent = speed.toFixed(2) + "×"; store.set("speed", speed);
+  document.querySelectorAll("#spchips .chip").forEach(c => c.classList.toggle("a", +c.dataset.s === speed));
+  $("sp").style.setProperty("--p", ((speed - 0.5) / 2.5 * 100) + "%");
+}
+function buildChips() {
+  $("spchips").innerHTML = SPEEDS.map(s => `<button class="chip" data-s="${s}">${s}×</button>`).join("");
+  $("spchips").onclick = e => { const c = e.target.closest(".chip"); if (c) setSpeed(+c.dataset.s); };
+  $("slchips").innerHTML = [["Off", 0], ["5 min", 5], ["10 min", 10], ["15 min", 15], ["30 min", 30], ["45 min", 45], ["1 hr", 60], ["1.5 hr", 90], ["2 hr", 120], ["End of track", -1]]
+    .map(([l, m]) => `<button class="chip" data-m="${m}">${l}</button>`).join("");
+  $("slchips").onclick = e => { const c = e.target.closest(".chip"); if (c) startSleep(+c.dataset.m); };
+}
+$("sp").oninput = e => setSpeed(+e.target.value);
+$("spm").onclick = () => setSpeed(speed - 0.05 < 0.5 ? 0.5 : Math.round((speed - 0.25) * 100) / 100);
+$("spp").onclick = () => setSpeed(Math.round((speed + 0.25) * 100) / 100);
+
+/* ------------------------------------------------ sleep timer */
+const sleep = { end: 0, eot: false, tick: null };
+function markSleep(m) { document.querySelectorAll("#slchips .chip").forEach(c => c.classList.toggle("a", +c.dataset.m === m)); }
+function startSleep(m) {
+  clearInterval(sleep.tick); sleep.end = 0; sleep.eot = false; v.volume = 1; markSleep(m);
+  if (m === 0) { $("slv").textContent = "Off"; $("slnote").textContent = "Sleep timer is off."; return; }
+  if (m === -1) { sleep.eot = true; $("slv").textContent = "End of track"; $("slnote").textContent = "Playback stops when this track ends."; return; }
+  sleep.end = Date.now() + m * 60000; $("slc").value = "";
+  sleep.tick = setInterval(() => {
+    const left = (sleep.end - Date.now()) / 1000;
+    if (left <= 0) return endSleep("Sleep timer finished. Good night 🌙");
+    $("slv").textContent = fmt(left); $("slnote").textContent = "Playback will fade out and stop in " + fmt(left) + ".";
+    if (left <= 15) v.volume = Math.max(0, left / 15);               // gentle fade-out
+  }, 500);
+}
+function endSleep(msg) { clearInterval(sleep.tick); sleep.end = 0; sleep.eot = false; v.pause(); v.volume = 1; markSleep(0); $("slv").textContent = "Off"; $("slnote").textContent = msg; }
+$("slb").onclick = () => { const m = Math.round(+$("slc").value); if (m >= 1 && m <= 720) { startSleep(m); markSleep(-99); $("slc").value = m; } else $("slnote").textContent = "Enter between 1 and 720 minutes."; };
+
+/* ------------------------------------------------ lock-screen controls */
+function mediaSession(t) {
+  if (!("mediaSession" in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: t.name || meta.part || meta.title, artist: meta.title, album: meta.part, artwork: [{ src: location.origin + meta.cover, sizes: "512x512", type: "image/jpeg" }] });
+  const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
+  h("play", () => play()); h("pause", () => v.pause()); h("seekbackward", () => skip(-10)); h("seekforward", () => skip(10));
+  h("previoustrack", () => go(-1)); h("nexttrack", () => go(1));
+}
+
+bindEvents(v);
+boot();
+</script>
+</body>
+</html>

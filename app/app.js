@@ -14,12 +14,12 @@ const T = {
     none: "No stories yet", search: "Search stories…", nf: "Nothing found", ongoing: "Ongoing", done: "Completed", ep: "ep",
     home: "Home", explore: "Explore", profile: "Profile", theme: "Theme", lang: "Language", joined: "Joined",
     share: "Share this Mini App", shareS: "Share story", listen: "Click here to listen complete story",
-    more: "Load more", err: "Something went wrong", retry: "Retry", views: "views", dark: "Dark", light: "Light", pink: "Pink" },
+    more: "Load more", getEp: "Get Episodes", err: "Something went wrong", retry: "Retry", views: "views", dark: "Dark", light: "Light", pink: "Pink" },
   hi: { hi: "नमस्ते", sub: "आज क्या सुनना है?", latest: "नई कहानी", trend: "ट्रेंडिंग", fresh: "नई और जारी कहानियाँ",
     none: "अभी कोई कहानी नहीं है", search: "कहानी खोजें…", nf: "कुछ नहीं मिला", ongoing: "जारी", done: "पूरी", ep: "एपिसोड",
     home: "होम", explore: "खोजें", profile: "प्रोफ़ाइल", theme: "थीम", lang: "भाषा", joined: "जुड़े",
     share: "Mini App शेयर करें", shareS: "कहानी शेयर करें", listen: "पूरी कहानी सुनने के लिए यहाँ क्लिक करें",
-    more: "और दिखाएँ", err: "कुछ गड़बड़ हो गई", retry: "फिर कोशिश करें", views: "व्यूज़", dark: "डार्क", light: "लाइट", pink: "पिंक" }
+    more: "और दिखाएँ", getEp: "एपिसोड पाएँ", err: "कुछ गड़बड़ हो गई", retry: "फिर कोशिश करें", views: "व्यूज़", dark: "डार्क", light: "लाइट", pink: "पिंक" }
 };
 let L = "en", me = {}, tab = "home", timer;
 try { L = localStorage.getItem("lang") || "en"; } catch (e) {}
@@ -92,8 +92,11 @@ async function openStory(id) {
     : `<button class=ep onclick="tg.openLink('${esc(b.u)}')">▶ ${esc(b.t)}</button>`).join("");
   sh.innerHTML = `<img class=po src="${img(id)}"><div class=pad><h1>${esc(s.name)}</h1>
     <p class=meta>${esc(s.platform)} · ${esc(s.lang)} · ${status(s)} · ${s.released}/${s.total} ${t("ep")} · ${s.views} ${t("views")}</p>
-    <p>${esc(s.desc)}</p>${eps}<button class=go onclick="share('${id}')">${t("shareS")}</button></div>`;
+    <p>${esc(s.desc)}</p>${eps}<button class=go onclick="share('${id}')">${t("shareS")}</button></div>
+    ${s.buttons.length ? `<div class=getbar><button class="getep" onclick="getEpisodes('${id}')">📥 ${t("getEp")}</button></div>` : ""}`;
 }
+// opens the bot chat; the episode keyboard appears there only after this tap
+function getEpisodes(id) { tg.openTelegramLink(`${me.bot}?start=ep_${id}`); setTimeout(() => tg.close(), 250); }
 function closeStory() { $("#sheet").classList.remove("o"); tg.BackButton.hide(); tg.BackButton.offClick(closeStory); }
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
