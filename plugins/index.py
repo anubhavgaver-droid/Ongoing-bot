@@ -35,6 +35,7 @@ async def collect(lo, hi):
     return sorted(ids)
 
 async def finish(end_id):
+    new_part = False
     x = await SET.find_one_and_update({"_id": "idx", "v.code": {"$exists": True}}, {"$set": {"v": None}})   # takes the open session (only one caller gets it)
     if not x: return
     v = x["v"]; s = await S.find_one({"_id": v["code"]})
@@ -43,11 +44,12 @@ async def finish(end_id):
     if not files: return await tell(panel("⚠️ No Files Found", T("{l}: no files were found between the EP line and <code>done</code>, so no button was created.", l=html.escape(v["label"]))))
     for b in s["buttons"]:
         if b["t"].lower() == v["label"].lower() and "f" in b: b["f"] = sorted(set(b["f"]) | set(files)); break
-    else: s["buttons"].append({"t": v["label"], "f": files})
+    else: s["buttons"].append({"t": v["label"], "f": files}); new_part = True
     nums = [int(n) for n in re.findall(r"\d+", v["label"])]
     rel = max(s["released"], max(nums)) if nums and s["status"] != "completed" else s["released"]
     await S.update_one({"_id": s["_id"]}, {"$set": {"buttons": s["buttons"], "released": rel, "total": max(s["total"], rel), "updated": time.time()}})
     K.bust(); K.touch(s["_id"])
+    if new_part: K.bg(K.notify_followers(s["_id"], [v["label"]]))          # followers get a DM about the new part
     await tell(panel("✅ Part Added", f"📖 <b>{html.escape(s['name'])}</b>\n" + T("🔘 {l}\n📁 {n} file(s) indexed", l=html.escape(v["label"]), n=len(files))), s["_id"])
 
 @Client.on_message(filters.channel & dbchat & filters.text)

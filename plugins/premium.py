@@ -42,7 +42,8 @@ def menu_kb():
                [B("➕ Add User", "pm:add"), B("➖ Remove User", "pm:rm")],
                [B("👥 Premium Users", "pm:list")],
                [B("💳 Plans", "pm:plans"), B("📝 Plan Details", "pm:det")],
-               [B("💰 UPI & QR", "pm:pay"), B("⚙️ Perks", "pm:perks")], BACK("adm2")])
+               [B("💰 UPI & QR", "pm:pay"), B("⚙️ Perks", "pm:perks")],
+               [B("🔔 Expiry Reminders - " + ("✅" if P().get("remind", True) else "❌"), "pm:rem")], BACK("adm2")])
 
 def plans_screen():
     pl = P()["plans"]
@@ -125,6 +126,7 @@ async def admin_cb(c, q):
     if uid != C.OWNER_ID: return await q.answer(T("Admin only"), show_alert=True)
     edit = lambda txt, kb: m.edit_text(txt, reply_markup=kb)
     if d == "pm:menu": return await edit(await menu_txt(), menu_kb())
+    if d == "pm:rem": P()["remind"] = not P().get("remind", True); await K.save_cfg("premium"); return await edit(await menu_txt(), menu_kb())
     if d == "pm:tg": P()["on"] = not P()["on"]; await K.save_cfg("premium"); return await edit(await menu_txt(), menu_kb())
     if d == "pm:add": await q.answer(); return await prompt(uid, "pmid", T("➕ Send the user's Telegram ID."))
     if d == "pm:rm": await q.answer(); return await prompt(uid, "pmrm", T("➖ Send the Telegram ID of the user to remove."))

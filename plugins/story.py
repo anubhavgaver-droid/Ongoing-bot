@@ -8,12 +8,13 @@ from ui import T, bq, panel, sc
 from plugins.notify import open_picker
 from plugins.verify import admin_input, ADMIN_STEPS
 from plugins.premium import pm_input, pm_media, PM_STEPS
+from plugins.broadcast import bc_capture, BC_STEPS
 
-CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh", "premium"]
+CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh", "premium", "broadcast", "following"]
 HINT = "\n\n" + T("❌ Send /cancel to stop.")
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
 ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🔐 Verification", "vf:menu")],
-          [B("📁 File Settings", "fs:menu")], [B("🧹 Auto Delete", "ad:show")], [B("💎 Premium Menu", "pm:menu")]])
+          [B("📁 File Settings", "fs:menu")], [B("🧹 Auto Delete", "ad:show")], [B("💎 Premium Menu", "pm:menu")], [B("📣 Broadcast", "bc:menu")]])
 Q = {"name": T("📝 What is the story name?"), "total": T("🔢 How many episodes in total?"), "released": T("📡 How many episodes have been released so far?"),
      "desc": T("📖 Send the story description."), "photo": T("🖼 Send the story photo."), "ueps": T("📡 How many episodes have been released so far?"),
      "bname": T("🔘 What should the button be called? (for example EP 1 to 10)"),
@@ -57,6 +58,7 @@ async def flow_text(c, m):
     d, step, t, code = s["d"], s["step"], m.text.strip(), s.get("code")
     if step in ADMIN_STEPS: return await admin_input(m, s)
     if step in PM_STEPS: return await pm_input(m, s)
+    if step in BC_STEPS: return await bc_capture(m, s)
     if step in ("total", "released", "ueps") and not t.isdigit(): return await m.reply(T("❌ Please send a number."))
     if step == "ueps":
         x = await S.find_one({"_id": code}); n = int(t)
@@ -96,6 +98,7 @@ async def flow_media(c, m):
     uid = m.from_user.id; s = st.get(uid)
     if not s: return
     if s["step"] == "pmqr": return await pm_media(m, s)
+    if s["step"] in BC_STEPS: return await bc_capture(m, s)
     if s["step"] == "photo" and m.photo:
         s["d"]["photo"] = m.photo.file_id
         await m.delete()
@@ -125,6 +128,7 @@ async def finish(uid):
     if s.get("code"):
         code = s["code"]
         await S.update_one({"_id": code}, {"$push": {"buttons": {"$each": d["buttons"]}}, "$set": {"updated": time.time()}})
+        if d["buttons"]: K.bg(K.notify_followers(code, [b["t"] for b in d["buttons"]]))      # tell the followers
     else:
         code = rid()
         d.update(_id=code, views=0, created=time.time(), updated=time.time())

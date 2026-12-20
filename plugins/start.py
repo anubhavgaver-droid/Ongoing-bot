@@ -18,7 +18,7 @@ def home_kb(is_owner):
     rows = [[B("📱 Open Story Bot", w=f"{C.BASE_URL}/app")],
             [B("🔄 Ongoing", "ls:og:0"), B("✅ Completed", "ls:cp:0")],
             [B("🔥 Trending", "ls:tr:0"), B("🔎 How to Search", "how")],
-            [B("✨ Features", "feat"), B("ℹ️ About", "about")]]
+            [B("🔔 Following", "fl:menu"), B("✨ Features", "feat")], [B("ℹ️ About", "about")]]
     if K.CFG["premium"]["on"]: rows.insert(1, [B("💎 Premium", "pu:menu")])
     if is_owner: rows.append([B("⚙️ Admin Panel", "adm")])
     return IK(rows)
@@ -46,6 +46,7 @@ async def register(u):
 @Client.on_message(filters.command("start") & filters.private)
 async def start(c, m):
     u = m.from_user; st.pop(u.id, None); sr.pop(u.id, None); K.KB.pop(u.id, None); K.PENDING.pop(u.id, None); K.PW.pop(u.id, None)
+    K.bg(U.update_one({"_id": u.id}, {"$unset": {"bl": ""}}))      # the user is back: broadcasts may reach them again
     if await register(u):
         await log(f"#new_user\n👤 {u.first_name} ({u.id}){' @' + u.username if u.username else ''}")
     arg = m.command[1] if len(m.command) > 1 else ""
@@ -98,7 +99,7 @@ async def pages(c, q):
         return await q.message.edit_text(panel("🔎 How to Search", body), parse_mode=H, reply_markup=back)
     if d == "feat":
         body = "\n".join([T("🔎 Smart search with typo tolerance"), T("🔄 Ongoing, Completed and Trending lists"), T("👥 Search works in groups too"),
-                           T("📱 Mini App: Home, Explore, Trending, Profile"), T("🎨 Dark, Light and Pink themes"), T("🔗 Share links for the bot and the Mini App"),
+                           T("🔔 Follow stories and get an alert for every new episode"), T("📱 Mini App: Home, Explore, Trending, Profile"), T("🎨 Dark, Light and Pink themes"), T("🔗 Share links for the bot and the Mini App"),
                            T("📃 Episodes in pages of 10, with View All")])
         return await q.message.edit_text(panel("✨ Features", body, expand=True), parse_mode=H, reply_markup=back)
     body = "\n".join([T("📦 Version: {v}", v=html.escape(C.VERSION)), T("🐍 Python: {p}", p=platform.python_version()),
