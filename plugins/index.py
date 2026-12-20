@@ -31,7 +31,8 @@ async def collect(lo, hi):
         calm = calm + 1 if n == last else 0
         if calm >= 5: break
         last = n; await asyncio.sleep(0.5)
-    return sorted(x["_id"] async for x in K.IDX.find({"_id": {"$gt": lo, "$lt": hi}}, {"_id": 1}))
+    ids = [x["_id"] async for x in K.IDX.find({"_id": {"$gt": lo, "$lt": hi}}, {"_id": 1})]   # (sorted() cannot take an async generator)
+    return sorted(ids)
 
 async def finish(end_id):
     x = await SET.find_one_and_update({"_id": "idx", "v.code": {"$exists": True}}, {"$set": {"v": None}})   # takes the open session (only one caller gets it)
