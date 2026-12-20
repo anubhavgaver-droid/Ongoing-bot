@@ -1,4 +1,4 @@
-import hashlib, hmac, json, logging, os, re, time
+import hashlib, hmac, json, logging, os, random, re, time
 from urllib.parse import parse_qsl
 from aiohttp import web
 from pymongo import ReturnDocument
@@ -29,15 +29,45 @@ def out(x): x["id"] = str(x.pop("_id")); return x
 async def api_list(r):
     q, sort = r.query.get("q", ""), r.query.get("sort", "new")
     skip = max(0, min(int(r.query.get("skip", 0) or 0), 5000)) if not q else 0
-    ck = f"{sort}:{skip}"
+    flt = {k: r.query.get(k, "") for k in ("status", "platform", "lang") if r.query.get(k)}      # category filters
+    ck = f"{sort}:{skip}:{sorted(flt.items())}"
     hit = K.CACHE.get(ck) if not q else None
     if hit and time.time() - hit[0] < 15: return J(hit[1])
     if q:   # same fuzzy search as the bot
         f = {"_id": {"$in": [x[2] for x in await K.find(q, 50, 60)]}}
     else: f = {"_id": {"$type": "string"}, "name": {"$exists": True}}
+    if flt.get("status") in ("ongoing", "completed"): f["status"] = flt["status"]
+    for k in ("platform", "lang"):
+        if flt.get(k): f[k] = flt[k]
     cur = K.S.find(f, {"buttons": 0, "photo": 0}).sort("views" if sort == "trending" else "updated", -1).skip(skip).limit(PAGE)
     data = [out(x) async for x in cur]
     if not q: K.CACHE[ck] = (time.time(), data)
+    return J(data)
+
+async def api_home(r):
+    """everything the Home tab needs in one call: slider cards, rails, first page of all stories, category chips"""
+    hit = K.CACHE.get("home")
+    if hit and time.time() - hit[0] < 20: return J(hit[1])
+    base = {"_id": {"$type": "string"}, "name": {"$exists": True}}; proj = {"buttons": 0, "photo": 0, "desc": 0}
+    async def get(extra, sort, n):
+        return [out(x) async for x in K.S.find({**base, **extra}, proj).sort(sort, -1).limit(n)]
+    allx, trending = await get({}, "updated", PAGE), await get({}, "views", 10)
+    ongoing, completed = await get({"status": "ongoing"}, "updated", 12), await get({"status": "completed"}, "updated", 12)
+    # slider: the 2 newest + 2 random picks from trending / ongoing / completed, so it keeps changing
+    feat = [dict(x, tag="latest") for x in allx[:2]]; used = {x["id"] for x in feat}
+    pool = [dict(x, tag="trending") for x in trending] + [dict(x, tag="ongoing") for x in ongoing] + [dict(x, tag="completed") for x in completed]
+    random.shuffle(pool)
+    for x in pool:
+        if len(feat) >= 4: break
+        if x["id"] not in used: feat.append(x); used.add(x["id"])
+    async def top(key):
+        rows = await K.S.aggregate([{"$match": {**base, key: {"$nin": ["", None]}}}, {"$group": {"_id": "$" + key, "n": {"$sum": 1}}},
+                                    {"$sort": {"n": -1}}, {"$limit": 3}]).to_list(3)
+        return [[x["_id"], x["n"]] for x in rows]
+    cats = {"platform": await top("platform"), "lang": await top("lang"),
+            "ongoing": await K.S.count_documents({**base, "status": "ongoing"}), "completed": await K.S.count_documents({**base, "status": "completed"})}
+    data = {"featured": feat, "trending": trending, "ongoing": ongoing, "completed": completed, "all": allx, "cats": cats}
+    K.CACHE["home"] = (time.time(), data)
     return J(data)
 
 async def api_story(r):
@@ -51,7 +81,8 @@ async def api_me(r):
     if not u: return J({}, status=401)
     d = await K.U.find_one_and_update({"_id": u["id"]}, {"$setOnInsert": {"theme": "dark", "joined": time.time()}},
                                       upsert=True, return_document=ReturnDocument.AFTER)
-    return J({"id": u["id"], "name": u.get("first_name", ""), "username": u.get("username", ""),
+    prem = K.CFG["premium"]
+    return J({"id": u["id"], "name": u.get("first_name", ""), "views": d.get("views", 0), "pu": d.get("pu", 0), "prem": prem["on"], "username": u.get("username", ""),
               "photo": u.get("photo_url", ""), "theme": d.get("theme", "dark"), "joined": d.get("joined", time.time()),
               "base": f"https://t.me/{C.BOT_USERNAME}/{C.APP_SHORT}", "bot": f"https://t.me/{C.BOT_USERNAME}"})
 
@@ -130,7 +161,7 @@ def make_app():
                     web.get("/app", lambda r: web.FileResponse(INDEX)),
                     web.get("/health", lambda r: web.Response(text="ok")),
                     web.static("/static", os.path.join(ROOT, "app")),
-                    web.get("/api/stories", api_list), web.get("/api/story/{c}", api_story),
+                    web.get("/api/stories", api_list), web.get("/api/home", api_home), web.get("/api/story/{c}", api_story),
                     web.get("/api/me", api_me), web.post("/api/theme", api_theme),
                     web.get("/photo/{c}", photo_route),
                     web.get("/player", lambda r: web.FileResponse(PLAYER)),
