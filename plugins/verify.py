@@ -107,8 +107,12 @@ GUIDE = panel("📚 Index Guide", "\n".join([
     T("For the next part write the name and EP again. Made a mistake? Write <code>cancel</code>."), True)
 
 async def prompt(uid, step, text, **extra):
-    st[uid] = {"d": {}, "step": step, **extra}
-    st[uid]["msg"] = await K.bot.send_message(uid, text + "\n\n" + T("❌ Send /cancel to stop."), parse_mode=H)
+    state = st.setdefault(uid, {})
+    state.setdefault("d", {})
+    state["step"] = step
+    if extra:
+        state.update(extra)
+    state["msg"] = await K.bot.send_message(uid, text + "\n\n" + T("❌ Send /cancel to stop."), parse_mode=H)
 
 async def admin_input(m, s):
     uid, t, step = m.from_user.id, m.text.strip(), s["step"]; back = IK([[B("« Verification Menu", "vf:menu")]])
