@@ -14,12 +14,22 @@ const T = {
     none: "No stories yet", search: "Search stories…", nf: "Nothing found", ongoing: "Ongoing", done: "Completed", ep: "ep",
     home: "Home", explore: "Explore", profile: "Profile", theme: "Theme", lang: "Language", joined: "Joined",
     share: "Share this Mini App", shareS: "Share story", listen: "Click here to listen complete story",
-    more: "Load more", getEp: "Get Episodes", err: "Something went wrong", retry: "Retry", views: "views", dark: "Dark", light: "Light", pink: "Pink" },
+    more: "Load more", getEp: "Get Episodes", err: "Something went wrong", retry: "Retry", views: "views", dark: "Dark", light: "Light", pink: "Pink",
+    all: "All Stories", seeAll: "See all", ongoingS: "Ongoing", doneS: "Completed", filter: "Showing", clear: "Clear",
+    tgLatest: "Latest", tgTrending: "Trending", tgOngoing: "Ongoing", tgCompleted: "Completed",
+    pTitle: "Premium", pOn: "Premium Active", pLeft: "days left", pValid: "Valid till", pOff: "Go Premium",
+    pDesc: "No verification, streaming player, forwarding allowed and more.", pBtn: "Get Premium",
+    opened: "Stories opened", member: "Member since", days: "Days with us", appear: "Appearance", openBot: "Open Bot", free: "Free member" },
   hi: { hi: "नमस्ते", sub: "आज क्या सुनना है?", latest: "नई कहानी", trend: "ट्रेंडिंग", fresh: "नई और जारी कहानियाँ",
     none: "अभी कोई कहानी नहीं है", search: "कहानी खोजें…", nf: "कुछ नहीं मिला", ongoing: "जारी", done: "पूरी", ep: "एपिसोड",
     home: "होम", explore: "खोजें", profile: "प्रोफ़ाइल", theme: "थीम", lang: "भाषा", joined: "जुड़े",
     share: "Mini App शेयर करें", shareS: "कहानी शेयर करें", listen: "पूरी कहानी सुनने के लिए यहाँ क्लिक करें",
-    more: "और दिखाएँ", getEp: "एपिसोड पाएँ", err: "कुछ गड़बड़ हो गई", retry: "फिर कोशिश करें", views: "व्यूज़", dark: "डार्क", light: "लाइट", pink: "पिंक" }
+    more: "और दिखाएँ", getEp: "एपिसोड पाएँ", err: "कुछ गड़बड़ हो गई", retry: "फिर कोशिश करें", views: "व्यूज़", dark: "डार्क", light: "लाइट", pink: "पिंक",
+    all: "सभी कहानियाँ", seeAll: "सब देखें", ongoingS: "जारी", doneS: "पूरी", filter: "फ़िल्टर", clear: "हटाएँ",
+    tgLatest: "नई", tgTrending: "ट्रेंडिंग", tgOngoing: "जारी", tgCompleted: "पूरी",
+    pTitle: "प्रीमियम", pOn: "प्रीमियम चालू", pLeft: "दिन बाकी", pValid: "वैधता", pOff: "प्रीमियम लें",
+    pDesc: "वेरिफिकेशन नहीं, स्ट्रीमिंग प्लेयर, फ़ॉरवर्डिंग की अनुमति और बहुत कुछ।", pBtn: "प्रीमियम लें",
+    opened: "सुनी कहानियाँ", member: "सदस्य बने", days: "साथ के दिन", appear: "रूप-रंग", openBot: "बोट खोलें", free: "फ्री सदस्य" }
 };
 let L = "en", me = {}, tab = "home", timer;
 try { L = localStorage.getItem("lang") || "en"; } catch (e) {}
@@ -30,12 +40,13 @@ const row = s => `<div class=row onclick="openStory('${s.id}')"><img loading=laz
   <div><b>${esc(s.name)}</b><small>${esc(s.platform)} · ${esc(s.lang)}</small><br>${status(s)} <small>${s.released}/${s.total} ${t("ep")}</small></div></div>`;
 const skeleton = `<div class=sk></div>`.repeat(5);
 const setTheme = x => { document.documentElement.dataset.t = x; };
-const head = () => `<div class=top><div><h1>${t("hi")} ${esc(me.name)}</h1><p>${t("sub")}</p></div>
+// decorative symbols around a Telegram name are removed (letters, marks and digits of every language are kept)
+const cleanName = n => (String(n || "").replace(/[^\p{L}\p{M}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim()) || String(n || "");
+const head = () => `<div class=top><div><h1>${t("hi")} ${esc(cleanName(me.name))}</h1><p>${t("sub")}</p></div>
   <button class=lg onclick="setLang(L==='en'?'hi':'en')">${L === "en" ? "हिंदी" : "EN"}</button></div>`;
+const pct = s => s.total > 0 ? Math.min(100, Math.round(s.released / s.total * 100)) : 0;
 
-function applyNav() {
-  document.querySelectorAll("nav button").forEach(b => b.lastChild.textContent = t(b.dataset.tab));
-}
+function applyNav() { document.querySelectorAll("nav button").forEach(b => b.lastChild.textContent = t(b.dataset.tab)); }
 function setLang(x) {
   L = x; try { localStorage.setItem("lang", x); } catch (e) {}
   applyNav();
@@ -43,42 +54,112 @@ function setLang(x) {
   ({ home, explore: () => explore(), profile })[tab]();
 }
 
+/* ---------------- Home ---------------- */
+let HD = null, heroTimer = null, heroI = 0, touching = false, F = {};
+const TAGS = { latest: "tgLatest", trending: "tgTrending", ongoing: "tgOngoing", completed: "tgCompleted" };
+
+const slide = s => `<div class=slide onclick="openStory('${s.id}')"><img src="${img(s.id)}"><div><span class=tag>${t(TAGS[s.tag] || "tgLatest")}</span><br><b>${esc(s.name)}</b>
+  <small>${s.released}/${s.total} ${t("ep")}</small></div></div>`;
+const dots = n => Array.from({ length: n }, (_, i) => `<i class="${i === 0 ? "a" : ""}"></i>`).join("");
+const hero = list => `<div class=hero><div id=slider class=slider>${list.map(slide).join("")}</div><div id=dots class=dots>${dots(list.length)}</div></div>`;
+const rail = (list, rank) => `<div class=rail>${list.map((s, i) => rank
+  ? `<div class=tr onclick="openStory('${s.id}')"><span class=rk>${i + 1}</span><img loading=lazy src="${img(s.id)}"></div>`
+  : `<div class=pc onclick="openStory('${s.id}')"><img loading=lazy src="${img(s.id)}"><b>${esc(s.name)}</b><div class=bar><i style="width:${pct(s)}%"></i></div><small>${s.released}/${s.total} ${t("ep")}</small></div>`).join("")}</div>`;
+const section = (title, body, type, val) => `<div class=sh><h2>${title}</h2><a class=cat data-k="${type}" data-v="${val}">${t("seeAll")} ›</a></div>${body}`;
+const chips = c => {
+  const all = [["sort", "trending", "🔥 " + t("trend")], ["status", "ongoing", `🔄 ${t("ongoingS")} · ${c.ongoing}`], ["status", "completed", `✅ ${t("doneS")} · ${c.completed}`],
+    ...c.platform.map(([n, k]) => ["platform", n, `📺 ${n} · ${k}`]), ...c.lang.map(([n, k]) => ["lang", n, `🌐 ${n} · ${k}`])];
+  return `<div class=cats>${all.map(([k, v, l]) => `<button class=cat data-k="${k}" data-v="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
+};
+
+function startHero() {
+  clearInterval(heroTimer);
+  const sl = $("#slider"); if (!sl) return;
+  heroI = 0;
+  sl.onscroll = () => { heroI = Math.round(sl.scrollLeft / sl.clientWidth); document.querySelectorAll("#dots i").forEach((d, i) => d.classList.toggle("a", i === heroI)); };
+  sl.ontouchstart = () => touching = true; sl.ontouchend = () => setTimeout(() => touching = false, 3500);
+  if (sl.children.length < 2) return;
+  heroTimer = setInterval(() => {                                   // the cards slide on their own
+    if (tab !== "home" || touching || $("#sheet").classList.contains("o")) return;
+    heroI = (heroI + 1) % sl.children.length; sl.scrollTo({ left: heroI * sl.clientWidth, behavior: "smooth" });
+  }, 4000);
+}
+async function refreshHero() {                                      // new / exchanged cards without redrawing the page
+  if (tab !== "home" || $("#sheet").classList.contains("o") || !$("#slider")) return;
+  try {
+    const d = await api("home"); if (!d.featured || !d.featured.length) return;
+    const ids = x => x.map(s => s.id).join(); if (ids(d.featured) === ids(HD.featured)) return;
+    HD = d; $("#slider").innerHTML = d.featured.map(slide).join(""); $("#dots").innerHTML = dots(d.featured.length); $("#slider").scrollTo({ left: 0 }); startHero();
+  } catch (e) {}
+}
+setInterval(refreshHero, 45000);
+
 async function home() {
   $("#view").innerHTML = head() + skeleton;
-  const [latest, trend] = await Promise.all([api("stories?sort=new"), api("stories?sort=trending")]);
-  if (!latest.length) return $("#view").innerHTML = head() + `<h2>${t("none")}</h2>`;
-  const h = latest[0];
-  $("#view").innerHTML = head() +
-    `<div class=hero onclick="openStory('${h.id}')"><img src="${img(h.id)}"><div><span class=tag>${t("latest")}</span><br><b>${esc(h.name)}</b></div></div>
-    <h2>${t("trend")}</h2>
-    <div class=rail>${trend.slice(0, 10).map((s, i) => `<div class=tr onclick="openStory('${s.id}')"><span class=rk>${i + 1}</span><img loading=lazy src="${img(s.id)}"></div>`).join("")}</div>
-    <h2>${t("fresh")}</h2>${latest.map(row).join("")}`;
+  const d = HD = await api("home");
+  if (!d.all.length) return $("#view").innerHTML = head() + `<h2>${t("none")}</h2>`;
+  $("#view").innerHTML = head() + hero(d.featured) + chips(d.cats)
+    + section(t("trend"), rail(d.trending, true), "sort", "trending")
+    + (d.ongoing.length ? section(t("ongoingS"), rail(d.ongoing), "status", "ongoing") : "")
+    + (d.completed.length ? section(t("doneS"), rail(d.completed), "status", "completed") : "")
+    + `<div class=sh><h2>${t("all")}</h2></div><div id=allx>${d.all.map(row).join("")}</div>`
+    + (d.all.length === 50 ? `<button class="go more" style="width:calc(100% - 32px);margin:8px 16px" onclick="moreAll(50,this)">${t("more")}</button>` : "");
+  startHero();
+}
+async function moreAll(skip, btn) {
+  const l = await api(`stories?sort=new&skip=${skip}`);
+  $("#allx").insertAdjacentHTML("beforeend", l.map(row).join(""));
+  if (l.length === 50) btn.setAttribute("onclick", `moreAll(${skip + 50},this)`); else btn.remove();
 }
 
+/* ---------------- Explore (search + category filters) ---------------- */
+function openCat(k, v) {
+  F = k === "sort" ? { sort: v } : { [k]: v };
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("a", x.dataset.tab === "explore"));
+  closeStory(); tab = "explore"; $("#view").innerHTML = ""; explore();
+}
+const clearF = () => { F = {}; explore($("#q") ? $("#q").value : ""); };
+document.addEventListener("click", e => { const c = e.target.closest(".cat"); if (c) openCat(c.dataset.k, c.dataset.v); });
+
 async function explore(q = "", skip = 0) {
-  if (!$("#q")) $("#view").innerHTML = `<input class=s id=q placeholder="${t("search")}" oninput="clearTimeout(timer);timer=setTimeout(()=>explore(this.value),300)"><div id=res></div>`;
+  if (!$("#q")) $("#view").innerHTML = `<input class=s id=q placeholder="${t("search")}" oninput="clearTimeout(timer);timer=setTimeout(()=>explore(this.value),300)"><div id=fb></div><div id=res></div>`;
+  const key = F.status || F.platform || F.lang || (F.sort ? t("trend") : "");
+  $("#fb").innerHTML = key ? `<div class=fb>${t("filter")}: <b>${esc(F.status ? t(F.status === "ongoing" ? "ongoingS" : "doneS") : key)}</b><button onclick="clearF()">✕ ${t("clear")}</button></div>` : "";
   const res = $("#res");
   if (!skip) res.innerHTML = skeleton;
-  const l = await api(`stories?sort=new&skip=${skip}&q=` + encodeURIComponent(q));
+  const qs = new URLSearchParams({ sort: F.sort || "new", skip, q, ...(F.status && { status: F.status }), ...(F.platform && { platform: F.platform }), ...(F.lang && { lang: F.lang }) });
+  const l = await api("stories?" + qs);
   const html = l.map(row).join("");
   if (!skip) res.innerHTML = l.length ? html : `<h2>${t("nf")}</h2>`;
   else { const old = res.querySelector(".more"); if (old) old.remove(); res.insertAdjacentHTML("beforeend", html); }
   if (!q && l.length === 50) res.insertAdjacentHTML("beforeend", `<button class="go more" style="width:calc(100% - 32px);margin:8px 16px" onclick="explore('', ${skip + 50})">${t("more")}</button>`);
 }
 
+/* ---------------- Profile ---------------- */
 function profile() {
-  const name = me.name || "U";
-  const av = me.photo ? `<img src="${esc(me.photo)}">` : `<div class=av>${esc(name[0])}</div>`;
-  const chips = (list, cur, fn) => list.map(([k, label]) => `<button class="chip ${cur === k ? "a" : ""}" onclick="${fn}('${k}')">${label}</button>`).join("");
-  $("#view").innerHTML = `<div class=pf>${av}<h1 style="margin-top:12px">${esc(name)}</h1>
-    <p style="color:var(--mut)">${me.username ? "@" + esc(me.username) + " · " : ""}ID ${me.id ?? "-"}</p>
-    <p style="color:var(--mut)">${t("joined")} ${me.joined ? new Date(me.joined * 1000).toLocaleDateString() : "-"}</p>
-    <h2 style="margin-left:0">${t("theme")}</h2>
-    <div class=chips>${chips([["dark", t("dark")], ["light", t("light")], ["pink", t("pink")]], document.documentElement.dataset.t, "pick")}</div>
-    <h2 style="margin-left:0">${t("lang")}</h2>
-    <div class=chips>${chips([["en", "English"], ["hi", "हिंदी"]], L, "setLang")}</div>
-    <button class=go onclick="share()">${t("share")}</button></div>`;
+  const name = cleanName(me.name) || "U", now = Date.now() / 1000;
+  const fmtD = ts => new Date(ts * 1000).toLocaleDateString(L === "hi" ? "hi-IN" : "en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const active = me.pu > now, left = Math.max(0, Math.ceil((me.pu - now) / 86400));
+  const av = me.photo ? `<img src="${esc(me.photo)}">` : `<div class=av>${esc([...name][0])}</div>`;
+  const sw = (k, a, b) => `<button class="sw ${document.documentElement.dataset.t === k ? "a" : ""}" style="background:linear-gradient(135deg,${a},${b})" onclick="pick('${k}')"><span>${t(k)}</span></button>`;
+  const seg = (k, label) => `<button class="${L === k ? "a" : ""}" onclick="setLang('${k}')">${label}</button>`;
+  const prem = !me.prem ? "" : active
+    ? `<div class="prem on"><div class=ph><b>💎 ${t("pOn")}</b><span>${left} ${t("pLeft")}</span></div><div class=bar><i style="width:${Math.min(100, left / 30 * 100)}%"></i></div><small>${t("pValid")} ${fmtD(me.pu)}</small></div>`
+    : `<div class=prem><b>💎 ${t("pOff")}</b><p>${t("pDesc")}</p><button class=go onclick="getPremium()">${t("pBtn")}</button></div>`;
+  $("#view").innerHTML = `<div class=pban></div><div class=pf>
+    <div class="ring ${active ? "gold" : ""}">${av}${active ? "<em>👑</em>" : ""}</div>
+    <h1>${esc(name)}</h1>
+    <div class=pid>${me.username ? "@" + esc(me.username) + " · " : ""}ID ${me.id ?? "-"}</div>
+    <span class="badge ${active ? "gold" : ""}">${active ? "💎 " + t("pTitle") : t("free")}</span>
+    <div class=stats><div><b>${me.views ?? 0}</b><small>${t("opened")}</small></div><div><b>${me.joined ? fmtD(me.joined) : "-"}</b><small>${t("member")}</small></div>
+      <div><b>${me.joined ? Math.floor((now - me.joined) / 86400) + 1 : 1}</b><small>${t("days")}</small></div></div>
+    ${prem}
+    <div class=box><h3>${t("appear")}</h3><div class=sws>${sw("dark", "#1a1440", "#ff3d81")}${sw("light", "#ffffff", "#6a3df0")}${sw("pink", "#401733", "#ff5ea8")}</div>
+      <h3>${t("lang")}</h3><div class=seg>${seg("en", "English")}${seg("hi", "हिंदी")}</div></div>
+    <button class=go onclick="share()">${t("share")}</button>
+    <button class="go alt" onclick="tg.openTelegramLink(me.bot)">🤖 ${t("openBot")}</button></div>`;
 }
+const getPremium = () => { tg.openTelegramLink(me.bot + "?start=premium"); setTimeout(() => tg.close(), 250); };
 
 async function pick(x) { setTheme(x); me.theme = x; profile(); api("theme", { method: "POST", body: JSON.stringify({ theme: x }) }); }
 const share = (code = "") => tg.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent((me.base || "") + (code ? "?startapp=" + code : "")));
@@ -101,7 +182,7 @@ function closeStory() { $("#sheet").classList.remove("o"); tg.BackButton.hide();
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("a", x === b));
-  closeStory(); tab = b.dataset.tab;
+  closeStory(); tab = b.dataset.tab; if (tab === "explore") F = {};
   ({ home, explore: () => explore(), profile })[tab]();
 });
 
