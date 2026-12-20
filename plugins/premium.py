@@ -12,7 +12,7 @@ DAY = 86400
 PM_STEPS = {"pmid", "pmrm", "pmdur", "pmplan", "pmdet", "pmupi", "pmqr"}      # admin text/photo steps handled here
 TICK = lambda ok: "✅ " if ok else "❌ "
 BACK = lambda d, t="« Back": [B(t, d)]
-PERKS = {"skipver": "⏭ Skip Verification", "fwd": "📤 Allow Forwarding & Saving", "nodel": "♾ Keep Files (No Auto-Delete)"}
+PERKS = {"skipver": "⏭ Skip Verification", "fwd": "📤 Allow Forwarding & Saving", "nodel": "♾ Keep Files (No Auto-Delete)", "stream": "🎬 Streaming Player"}
 DEFAULT_DETAILS = CFG["premium"]["details"]
 money = lambda x: f"{float(x):g}"
 
@@ -187,6 +187,9 @@ async def premium_cmd(c, m):
 @Client.on_callback_query(filters.regex(r"^pu:"))
 async def user_cb(c, q):
     uid, d = q.from_user.id, q.data; p = d.split(":"); pr = P()
+    if d in ("pu:menu", "pu:new") and not pr["on"]: return await q.answer(T("Premium is not available right now"), show_alert=True)
+    if d == "pu:new":                                   # from the verification message: a NEW reply, the original message stays as it is
+        await q.answer(); txt, kb = await user_screen(uid); return await q.message.reply(txt, reply_markup=kb)
     if d == "pu:menu": K.PW.pop(uid, None); await q.answer(); return await swap(q, *await user_screen(uid))
     if d == "pu:x": K.PW.pop(uid, None); await q.answer(T("Cancelled")); return await swap(q, *await user_screen(uid))
     if not pr["on"]: return await q.answer(T("Premium is not available right now"), show_alert=True)

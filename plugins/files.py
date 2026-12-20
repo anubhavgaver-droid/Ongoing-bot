@@ -3,6 +3,7 @@ from pyrogram import Client, filters
 from pyrogram.enums import ParseMode
 import config as C, core as K
 from ui import T, bq, panel, sc
+import stream as ST
 from core import B, IK, S, U, CFG, rid
 
 H = ParseMode.HTML
@@ -55,7 +56,7 @@ def verify_kb(short):
     v = V(); top = [B("✅ Verify Now", u=short, style="success")]
     if v["tut"]: top.append(B("📖 Tutorial", u=v["tut"], style="primary"))
     rows = [top]
-    if CFG["premium"]["on"]: rows.append([B("💎 Buy Premium - No Need to Verify", "pu:menu", style="primary")])
+    if CFG["premium"]["on"]: rows.append([B("💎 Buy Premium - No Need to Verify", "pu:new", style="primary")])
     return IK(rows)
 
 def step_bar(stage, steps): return "  ".join(("🟢" if i < stage else "🔵" if i == stage else "⚪") + sc(f" Step {i}") for i in range(1, steps + 1))
@@ -124,15 +125,23 @@ async def deliver(uid, code, idx):
     ids = []
     prem_fwd, prem_keep = await K.perk(uid, "fwd"), await K.perk(uid, "nodel")      # premium perks
     protect = f["protect"] and not prem_fwd
+    ttl = 0 if prem_keep else f["ttl_s"]
+    play, tok = {}, None                                    # premium streaming: file message id -> position in the player playlist
+    if await K.perk(uid, "stream"):
+        playable = [mid for mid in b["f"] if await ST.media_info(mid)]
+        if playable:
+            tok = await ST.make_token(uid, code, idx, playable, ttl or 86400)
+            play = {mid: n for n, mid in enumerate(playable)}
     for mid in b["f"]:
+        extra = {"reply_markup": {"inline_keyboard": [[{"text": sc("🎬 Stream"), "style": "success",
+                 "web_app": {"url": f"{C.BASE_URL}/player?t={tok}&i={play[mid]}"}}]]}} if mid in play else {}
         for _ in range(3):
-            r = await K.tg("copyMessage", chat_id=uid, from_chat_id=f["db"], message_id=mid, protect_content=protect)
+            r = await K.tg("copyMessage", chat_id=uid, from_chat_id=f["db"], message_id=mid, protect_content=protect, **extra)
             if r.get("error_code") == 429: await asyncio.sleep(r.get("parameters", {}).get("retry_after", 3) + 1); continue
             break
         if r.get("ok"): ids.append(r["result"]["message_id"])
     if not ids: return await K.bot.send_message(uid, T("❌ The file could not be sent. Please try again in a moment."), parse_mode=H)
     await K.ST.update_one({"_id": K.today()}, {"$inc": {"opens": 1}}, upsert=True)
-    ttl = 0 if prem_keep else f["ttl_s"]
     lines = []
     if prem_fwd or prem_keep: lines.append(T("💎 <b>Premium perks applied</b>"))
     if len(ids) < len(b["f"]): lines.append(T("⚠️ Only {a} of {b} files could be sent. Please try again later.", a=len(ids), b=len(b["f"])))
