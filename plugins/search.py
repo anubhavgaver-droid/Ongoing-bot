@@ -9,6 +9,8 @@ from ui import T
 
 CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh"]
 GC = {}         # (group, story) -> last time the card was sent
+# never search the bot's own messages (broadcast / notifications), other bots or commands
+USER_MSG = filters.incoming & ~filters.me & ~filters.bot & ~filters.via_bot & ~filters.regex(r"^/")
 BOT_TEXT = ("🎉", "🔐", "📥", "⏳", "✅", "❌", "📎", "🗑")       # texts that look like bot messages are never searched
 
 def search_kb(uid):
@@ -20,7 +22,7 @@ def search_kb(uid):
     nav.append(KeyboardButton(NAV_CLOSE))
     return ReplyKeyboardMarkup(rows + [nav], resize_keyboard=True)
 
-@Client.on_message(filters.private & filters.text & ~filters.command(CMDS) & ~flow)
+@Client.on_message(filters.private & filters.text & USER_MSG & ~flow)
 async def pm_search(c, m):
     uid, t = m.from_user.id, m.text.strip()
     navs = (NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES, NAV_CLOSE)
@@ -64,7 +66,7 @@ async def pm_search(c, m):
     KB.pop(uid, None); sr[uid] = {"n": [x[0] for x in res], "p": 0}      # new results replace an old parts keyboard
     keep(await m.reply(T("🔎 {n} results found", n=len(res)), reply_markup=search_kb(uid)))
 
-@Client.on_message(filters.group & filters.text & ~filters.command(CMDS))
+@Client.on_message(filters.group & filters.text & USER_MSG & ~filters.linked_channel)
 async def group_search(c, m):
     t = (m.text or "").strip()
     if not 3 <= len(t) <= 80: return

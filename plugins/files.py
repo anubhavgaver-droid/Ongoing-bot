@@ -40,7 +40,7 @@ async def need_stage(uid):
     if await K.perk(uid, "skipver"): return 0             # premium users never see verification
     u = await U.find_one({"_id": uid}) or {}
     if time.time() < u.get("vuntil", 0): return 0       # still inside the free window
-    done = u.get("vstage", 0)
+    done = u.get("vstage", 0) if u.get("vday") == K.today() else 0   # unfinished steps reset at 12 AM IST
     return 1 if done >= v["steps"] else done + 1
 
 async def request(uid, code, idx):
@@ -78,6 +78,7 @@ async def ask_verify(uid, code, idx, tok=None, stage=1):
         after = (T("After Step {a} you get <b>{g}</b> of free access, then Step {b} is requested.", a=stage, g=K.fmt_dur(g), b=stage + 1) if g
                  else T("Step {b} follows right after Step {a}.", a=stage, b=stage + 1))
     else: after = T("After this you get <b>{x}</b> of free access.", x=K.fmt_dur(v["valid_s"]))
+    if steps > 1: after += "\n" + T("Finish all steps before 12 AM IST, or it restarts from Step 1.")
     body = step_bar(stage, steps) + "\n\n" + T("Complete the link, then come back to the bot.") + "\n" + after
     m = await K.bot.send_message(uid, panel("🔐 Verification Required", body, T("⏳ This message is removed automatically after 15 minutes.")),
                                  parse_mode=H, reply_markup=verify_kb(short))
@@ -95,16 +96,19 @@ async def on_verify(uid, tok, sk):
     if time.time() - t["t"] < MIN_SECS:
         return await send(uid, T("⚠️ You came back before completing the link. Please try again with the link below."), reply_markup=again)
     v, stage, steps = V(), t["step"], t["steps"]; now = time.time()
+    if stage > 1 and K.ist(t["t"]).strftime("%Y-%m-%d") != K.today():     # link was made before midnight
+        return await send(uid, T("⌛ The day has changed, so verification starts again from Step 1. Tap the file button again."))
     s = await S.find_one({"_id": t["code"]}) or {}
     part = (T("📖 <b>{n}</b> — {p}", n=html.escape(s["name"]), p=html.escape(s["buttons"][t["idx"]]["t"])) + "\n"
             if s.get("buttons") and t["idx"] < len(s["buttons"]) else "")
     if stage < steps and gap_after(stage) == 0:         # no gap: next step comes straight away
+        await U.update_one({"_id": uid}, {"$set": {"vstage": stage, "vday": K.today()}}, upsert=True)
         await send(uid, panel(f"✅ Step {stage}/{steps} Completed", T("Now complete the next step 👇")))
         return await ask_verify(uid, t["code"], t["idx"], tok, stage + 1)
     final = stage >= steps
     free = v["valid_s"] if final else gap_after(stage); until = now + free
     await K.VER.update_one({"_id": tok}, {"$set": {"ok": True}})
-    await U.update_one({"_id": uid}, {"$set": {"vuntil": until, "vstage": stage}}, upsert=True)
+    await U.update_one({"_id": uid}, {"$set": {"vuntil": until, "vstage": stage, "vday": K.today()}}, upsert=True)
     await K.ST.update_one({"_id": K.today()}, {"$inc": {"verified": 1} if final else {"steps_done": 1}}, upsert=True)
     kb = IK([[B("📥 Get File", "dl:" + tok)]])
     if final:
