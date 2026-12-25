@@ -13,7 +13,7 @@ from plugins.broadcast import bc_capture, BC_STEPS
 CMDS = ["start", "admin", "addlog", "rmlog", "cancel", "addchat", "rmchat", "chats", "autodel", "setdb", "autorefresh", "premium", "broadcast", "following"]
 HINT = "\n\n" + T("❌ Send /cancel to stop.")
 SF = {"_id": {"$type": "string"}, "name": {"$exists": True}}      # only stories made by this bot
-ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🔐 Verification", "vf:menu")],
+ADM = IK([[B("➕ Add Story", "add")], [B("📚 Manage Stories", "mng")], [B("🔐 Verification", "vf:pick")],
           [B("📁 File Settings", "fs:menu")], [B("🧹 Auto Delete", "ad:show")], [B("💎 Premium Menu", "pm:menu")], [B("📣 Broadcast", "bc:menu")]])
 Q = {"name": T("📝 What is the story name?"), "total": T("🔢 How many episodes in total?"), "released": T("📡 How many episodes have been released so far?"),
      "desc": T("📖 Send the story description."), "photo": T("🖼 Send the story photo."), "ueps": T("📡 How many episodes have been released so far?"),

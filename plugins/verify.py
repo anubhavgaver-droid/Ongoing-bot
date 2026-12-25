@@ -6,7 +6,9 @@ from ui import T, bq, panel, sc
 from plugins.files import shorten
 
 H = ParseMode.HTML
-V = lambda: CFG["verify"]
+AK = {"k": "verify"}                      # which setup the admin is editing: "verify" = ongoing stories, "verify2" = completed stories
+V = lambda: CFG[AK["k"]]
+KNAME = lambda: T("🔄 Ongoing Stories") if AK["k"] == "verify" else T("✅ Completed Stories")
 F = lambda: CFG["files"]
 ADMIN_STEPS = {"vdom", "vkey", "vtut", "dbid", "dur"}      # admin text-input steps handled here
 BACK = lambda d: [B("« Back", d)]
@@ -39,7 +41,7 @@ def lab(kind, secs): return sc(KINDS[kind]["zero"]) if not secs and KINDS[kind][
 async def apply(kind, secs):
     if kind == "val": V()["valid_s"] = secs
     elif kind in ("g1", "g2"): V()["gaps"][int(kind[1]) - 1] = secs
-    if kind in ("val", "g1", "g2"): await K.save_cfg("verify")
+    if kind in ("val", "g1", "g2"): await K.save_cfg(AK["k"])
     elif kind == "ttl": F()["ttl_s"] = secs; await K.save_cfg("files")
     else: await K.set_autodel(secs)
 
@@ -61,13 +63,16 @@ def menu_txt():
     lines = [T("🔗 Shortener: <code>{d}</code>", d=v["domain"] or sc("not set")), T("🪜 Steps: <b>1/{n}</b>", n=v["steps"])]
     lines += [T("⏱ Gap {a} → {b}: <b>{g}</b>", a=i, b=i + 1, g=lab("g" + str(i), g[i - 1])) for i in range(1, v["steps"])]
     lines.append(T("⏰ Validity after last step: <b>{x}</b>", x=K.fmt_dur(v["valid_s"])))
+    lines.append(T("🌐 Hide shortener link: <b>{h}</b>", h=sc("ON" if v.get("hide", True) else "OFF")))
     lines.append(T("🌏 Time zone: <b>IST (UTC+5:30)</b>"))
+    lines.insert(0, T("📌 Setup for: <b>{k}</b>", k=KNAME()))
     return panel("🔐 Verification", "\n".join(lines),
                  T("Users unlock files by completing shortener links. Choose the steps, the gap between them and the access time."))
 
 def menu_kb():
     return IK([[B("🔗 Shortener Setup", "vf:sh")], [B("📖 Tutorial Link", "vf:tut")], [B("⏰ Steps, Gap & Validity", "vf:st")],
-               [B("📊 Verified Today", "vf:today")], [B("🔐 Verification - " + ("✅" if V()["on"] else "❌"), "vf:tg")], BACK("adm2")])
+               [B("📊 Verified Today", "vf:today")], [B("🌐 Hide Shortener Link - " + ("✅" if V().get("hide", True) else "❌"), "vf:hide")],
+               [B("🔐 Verification - " + ("✅" if V()["on"] else "❌"), "vf:tg")], BACK("vf:pick")])
 
 def st_txt():
     v = V(); g = v["gaps"]
@@ -126,15 +131,15 @@ async def admin_input(m, s):
     if step == "vdom":
         d = t.replace("https://", "").replace("http://", "").strip("/")
         if "." not in d or " " in d: return await m.reply(T("❌ Send a valid domain, for example <code>gplinks.in</code>"))
-        V()["domain"] = d; await K.save_cfg("verify"); st.pop(uid); await m.reply(T("✅ Domain saved: <code>{d}</code>", d=d), reply_markup=back)
+        V()["domain"] = d; await K.save_cfg(AK["k"]); st.pop(uid); await m.reply(T("✅ Domain saved: <code>{d}</code>", d=d), reply_markup=back)
     elif step == "vkey":
-        V()["key"] = t; await K.save_cfg("verify"); st.pop(uid)
+        V()["key"] = t; await K.save_cfg(AK["k"]); st.pop(uid)
         try: await m.delete()                       # hide the key from the chat
         except Exception: pass
         await K.bot.send_message(uid, T("✅ API key saved."), parse_mode=H, reply_markup=back)
     elif step == "vtut":
         if not okurl(t): return await m.reply(T("❌ Send a valid link (https://...)."))
-        V()["tut"] = t; await K.save_cfg("verify"); st.pop(uid); await m.reply(T("✅ Tutorial link saved."), reply_markup=back)
+        V()["tut"] = t; await K.save_cfg(AK["k"]); st.pop(uid); await m.reply(T("✅ Tutorial link saved."), reply_markup=back)
     elif step == "dbid":
         await set_db(m, t); st.pop(uid, None)
 
@@ -155,7 +160,16 @@ async def cb(c, q):
     if uid != C.OWNER_ID: return await q.answer(T("Admin only"), show_alert=True)
     v, f = V(), F(); p = d.split(":")
     edit = lambda txt, kb: m.edit_text(txt, reply_markup=kb, parse_mode=H)
+    if d == "vf:pick":
+        a, b = CFG["verify"], CFG["verify2"]; tick = lambda x: "✅" if x["on"] else "❌"
+        return await edit(panel("🔐 Verification", T("🔄 Ongoing: {a}  ({s}-step, {v})\n✅ Completed: {b}  ({s2}-step, {v2})", a=tick(a), s=a["steps"], v=K.fmt_dur(a["valid_s"]), b=tick(b), s2=b["steps"], v2=K.fmt_dur(b["valid_s"])),
+                                T("Each story type has its own shortener, steps, gaps and validity.")),
+                          IK([[B("🔄 Ongoing Stories", "vf:k:verify")], [B("✅ Completed Stories", "vf:k:verify2")], BACK("adm2")]))
+    if d.startswith("vf:k:"):
+        AK["k"] = "verify2" if d == "vf:k:verify2" else "verify"; return await edit(menu_txt(), menu_kb())
     if d == "vf:menu": return await edit(menu_txt(), menu_kb())
+    if d == "vf:hide":
+        v["hide"] = not v.get("hide", True); await K.save_cfg(AK["k"]); return await edit(menu_txt(), menu_kb())
     if d == "vf:sh":
         key = ("•••• " + v["key"][-4:]) if v["key"] else "not set"
         body = T("Domain: <code>{d}</code>\nAPI key: <code>{k}</code>", d=v["domain"] or sc("not set"), k=key)
@@ -165,21 +179,21 @@ async def cb(c, q):
     if d == "vf:dom": await q.answer(); return await prompt(uid, "vdom", T("🔗 Send the shortener domain, for example <code>gplinks.in</code>"))
     if d == "vf:key": await q.answer(); return await prompt(uid, "vkey", T("🔑 Send the shortener API key."))
     if d == "vf:rm":
-        v["domain"] = v["key"] = ""; v["on"] = False; await K.save_cfg("verify"); await q.answer(T("Shortener removed. Verification is OFF."))
+        v["domain"] = v["key"] = ""; v["on"] = False; await K.save_cfg(AK["k"]); await q.answer(T("Shortener removed. Verification is OFF."))
         return await edit(menu_txt(), menu_kb())
     if d == "vf:test":
         if not (v["domain"] and v["key"]): return await q.answer(T("Set the domain and API key first"), show_alert=True)
-        await q.answer(T("Testing…")); r = await shorten(C.BASE_URL + "/")
+        await q.answer(T("Testing…")); r = await shorten(C.BASE_URL + "/", v)
         return await m.reply(T("🧪 Test result: {r}", r=r) if r else T("❌ Could not create a link. Check the domain and API key."), disable_web_page_preview=True)
     if d == "vf:tut":
         return await edit(panel("📖 Tutorial Link", T("Current: <code>{t}</code>", t=v["tut"] or sc("not set")), T("Users see this link under the 'How to verify' button.")),
                           IK([[B("Set Tutorial Link", "vf:tset")], [B("Remove", "vf:trm")], BACK("vf:menu")]))
     if d == "vf:tset": await q.answer(); return await prompt(uid, "vtut", T("📖 Send the tutorial video / post link (https://...)."))
     if d == "vf:trm":
-        v["tut"] = ""; await K.save_cfg("verify"); await q.answer(T("Removed")); return await edit(menu_txt(), menu_kb())
+        v["tut"] = ""; await K.save_cfg(AK["k"]); await q.answer(T("Removed")); return await edit(menu_txt(), menu_kb())
     if d == "vf:st": return await edit(st_txt(), st_kb())
     if p[0] == "vf" and p[1] == "s":
-        v["steps"] = int(p[2]); await K.save_cfg("verify"); return await edit(st_txt(), st_kb())
+        v["steps"] = int(p[2]); await K.save_cfg(AK["k"]); return await edit(st_txt(), st_kb())
     if p[0] == "dv":                                  # custom-time pickers
         kind, val = p[1], p[2]
         if kind not in KINDS: return await q.answer()
@@ -194,7 +208,7 @@ async def cb(c, q):
     if d == "vf:tg":
         if not v["on"] and not (v["domain"] and v["key"]): return await q.answer(T("Set up the shortener first"), show_alert=True)
         if not v["on"] and not f["db"]: return await q.answer(T("Set the DB channel in File Settings first"), show_alert=True)
-        v["on"] = not v["on"]; await K.save_cfg("verify"); return await edit(menu_txt(), menu_kb())
+        v["on"] = not v["on"]; await K.save_cfg(AK["k"]); return await edit(menu_txt(), menu_kb())
     # ----- file settings -----
     if d == "fs:menu": return await edit(fs_txt(), fs_kb())
     if d == "fs:idx": return await edit(GUIDE, IK([BACK("fs:menu")]))
