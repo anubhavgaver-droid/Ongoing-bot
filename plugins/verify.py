@@ -184,7 +184,7 @@ async def cb(c, q):
     if d == "vf:test":
         if not (v["domain"] and v["key"]): return await q.answer(T("Set the domain and API key first"), show_alert=True)
         await q.answer(T("Testing…")); r = await shorten(C.BASE_URL + "/", v)
-        return await m.reply(T("🧪 Test result: {r}", r=r) if r else T("❌ Could not create a link. Check the domain and API key."), disable_web_page_preview=True)
+        return await m.reply(T("🧪 Test result: {r}", r=r) if r else T("❌ Could not create a link. Check the domain and API key."), **K.NOPREV)
     if d == "vf:tut":
         return await edit(panel("📖 Tutorial Link", T("Current: <code>{t}</code>", t=v["tut"] or sc("not set")), T("Users see this link under the 'How to verify' button.")),
                           IK([[B("Set Tutorial Link", "vf:tset")], [B("Remove", "vf:trm")], BACK("vf:menu")]))

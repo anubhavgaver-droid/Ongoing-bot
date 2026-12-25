@@ -2,7 +2,7 @@ import asyncio, time
 from pyrogram import Client, filters
 from pyrogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 import core as K
-from core import (KB, NAV_ALL, NAV_CLOSE, NAV_NEXT, NAV_PAGES, NAV_PREV, PENDING, S, SEP, flow, find, keep, log,
+from core import (KB, NAV_ALL, NAV_FULL, NAV_CLOSE, NAV_NEXT, NAV_PAGES, NAV_PREV, PENDING, S, SEP, flow, find, keep, log,
                   names, send_parts, send_story, sr)
 from plugins.files import request
 from ui import T
@@ -25,12 +25,16 @@ def search_kb(uid):
 @Client.on_message(filters.private & filters.text & USER_MSG & ~flow)
 async def pm_search(c, m):
     uid, t = m.from_user.id, m.text.strip()
-    navs = (NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES, NAV_CLOSE)
+    navs = (NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES, NAV_CLOSE, NAV_FULL)
     if SEP not in t and (PENDING.get(uid, 0) > time.time() or (t not in navs and t.startswith(BOT_TEXT))): return   # verification running / bot-style text (part taps always work)
     if t == NAV_CLOSE:
         KB.pop(uid, None); sr.pop(uid, None)
         return await m.reply(T("✅ Keyboard closed."), reply_markup=ReplyKeyboardRemove())
     k, r = KB.get(uid), sr.get(uid)
+    if t == NAV_FULL:                                            # ---- "Get Full Episodes": every part, first to latest
+        if not k: return await m.reply(T("⌛ This keyboard has expired. Type the story name again."), reply_markup=ReplyKeyboardRemove())
+        K.bg(K.tg("deleteMessage", chat_id=uid, message_id=m.id))
+        return await request(uid, k["code"], -1)
     if t in (NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES):
         if k:                                                    # ---- parts keyboard navigation
             s = await S.find_one({"_id": k["code"]})

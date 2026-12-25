@@ -138,7 +138,7 @@ async def finish(uid):
     b, a = links(code)
     extra = "" if d["buttons"] or s.get("code") else "\n\n" + bq(T("📚 No parts yet. In the DB / Index channel write <code>Story Name EP 1 to 10</code>, send the files, then write <code>done</code>."))
     await K.bot.send_message(uid, panel("✅ Story Saved", T("🤖 <b>Bot link:</b>\n{b}\n\n📱 <b>Mini App link:</b>\n{a}", b=b, a=a)) + extra,
-                             disable_web_page_preview=True, parse_mode=ParseMode.HTML,
+                             **K.NOPREV, parse_mode=ParseMode.HTML,
                              reply_markup=IK([[B("⬅️ Story Menu", "m:" + code)]]))
     bust(); K.touch(code)
     await open_picker(uid, code, "update" if s.get("code") else "new")
@@ -171,7 +171,7 @@ async def cb(c, q):
             [[B(x["name"][:40], "m:" + x["_id"], raw=True)] for x in L] + ([nav] if nav else []) + [[B("⬅️ Back", "adm2")]]))
     if d.startswith("m:"): return await story_menu(m, d[2:])
     if d.startswith("lk:"):
-        b, a = links(d[3:]); return await m.reply(T("🤖 <b>Bot link:</b>\n{b}\n\n📱 <b>Mini App link:</b>\n{a}", b=b, a=a), disable_web_page_preview=True)
+        b, a = links(d[3:]); return await m.reply(T("🤖 <b>Bot link:</b>\n{b}\n\n📱 <b>Mini App link:</b>\n{a}", b=b, a=a), **K.NOPREV)
     if d.startswith("del:"):
         return await m.edit_text(panel("⚠️ Delete Story", T("This cannot be undone. Delete this story?")), reply_markup=IK(
             [[B("✅ Yes, Delete", "dy:" + d[4:]), B("❌ No", "m:" + d[4:])]]))

@@ -44,8 +44,16 @@ async def need_stage(uid, kind="verify"):
     done = u.get("vstage" + x, 0) if u.get("vday" + x) == K.today() else 0   # unfinished steps reset at 12 AM IST
     return 1 if done >= v["steps"] else done + 1
 
+FULL = -1          # idx value that means "all parts"
+RUNNING = set()    # users whose full-episodes send is in progress
+
 async def request(uid, code, idx):
     s = await S.find_one({"_id": code})
+    if s and idx == FULL:
+        if not any("f" in b for b in s["buttons"]): return await K.bot.send_message(uid, T("📭 No parts are available for this story yet."), parse_mode=H)
+        kind = kind_of(s); stage = await need_stage(uid, kind)         # ONE verification covers all parts
+        if stage: return await ask_verify(uid, code, FULL, stage=stage, kind=kind)
+        return await deliver_all(uid, code)
     if not s or idx >= len(s["buttons"]): return await K.bot.send_message(uid, T("❌ File not found."), parse_mode=H)
     if "f" in s["buttons"][idx]:
         kind = kind_of(s); stage = await need_stage(uid, kind)
@@ -101,7 +109,7 @@ async def on_verify(uid, tok, sk):
     if stage > 1 and K.ist(t["t"]).strftime("%Y-%m-%d") != K.today():     # link was made before midnight
         return await send(uid, T("⌛ The day has changed, so verification starts again from Step 1. Tap the file button again."))
     s = await S.find_one({"_id": t["code"]}) or {}
-    part = (T("📖 <b>{n}</b> — {p}", n=html.escape(s["name"]), p=html.escape(s["buttons"][t["idx"]]["t"])) + "\n"
+    part = (T("📖 <b>{n}</b> — {p}", n=html.escape(s["name"]), p=T("📦 Full Episodes") if t["idx"] == FULL else html.escape(s["buttons"][t["idx"]]["t"])) + "\n"
             if s.get("buttons") and t["idx"] < len(s["buttons"]) else "")
     if stage < steps and gap_after(stage, v) == 0:         # no gap: next step comes straight away
         await U.update_one({"_id": uid}, {"$set": {"vstage" + x: stage, "vday" + x: K.today()}}, upsert=True)
@@ -122,8 +130,9 @@ async def on_verify(uid, tok, sk):
     await send(uid, txt, reply_markup=kb)
 
 # ---------------- delivery ----------------
-async def deliver(uid, code, idx):
-    K.PENDING.pop(uid, None)
+async def deliver(uid, code, idx, batch=None):
+    """batch = a list: used by "full episodes" - the sent message ids go into it and no per-part notice is sent"""
+    if batch is None: K.PENDING.pop(uid, None)
     s = await S.find_one({"_id": code}); b = s["buttons"][idx]; f = CFG["files"]
     if "u" in b:                                   # old link button: still works for stories made earlier
         return await K.bot.send_message(uid, f"🔗 {html.escape(b['t'])}", reply_markup=IK([[B("Open", u=b["u"])]]))
@@ -146,6 +155,7 @@ async def deliver(uid, code, idx):
             if r.get("error_code") == 429: await asyncio.sleep(r.get("parameters", {}).get("retry_after", 3) + 1); continue
             break
         if r.get("ok"): ids.append(r["result"]["message_id"])
+    if batch is not None: batch.extend(ids); return len(ids)
     if not ids: return await K.bot.send_message(uid, T("❌ The file could not be sent. Please try again in a moment."), parse_mode=H)
     await K.ST.update_one({"_id": K.today()}, {"$inc": {"opens": 1}}, upsert=True)
     lines = []
@@ -160,6 +170,40 @@ async def deliver(uid, code, idx):
             await K.schedule_many(uid, ids + [n.id], ttl)
             await K.schedule_regen(uid, code, idx, ttl + 5)     # after deletion: "Regenerate" button
     await K.log(f"#file_open\n👤 {uid}\n📖 {s['name']} — {b['t']}\n📁 {len(ids)} file(s)")
+
+async def deliver_all(uid, code):
+    """every part of the story, first to latest, each part under its own heading"""
+    K.PENDING.pop(uid, None)
+    if uid in RUNNING: return await K.bot.send_message(uid, T("⏳ Your episodes are already being sent. Please wait."), parse_mode=H)
+    s = await S.find_one({"_id": code}); f = CFG["files"]
+    parts = [i for i, b in enumerate(s["buttons"]) if "f" in b] if s else []
+    if not parts: return await K.bot.send_message(uid, T("📭 No parts are available for this story yet."), parse_mode=H)
+    if not f["db"]: return await K.bot.send_message(uid, T("❌ The DB channel is not set. Please contact the admin."), parse_mode=H)
+    RUNNING.add(uid)
+    try:
+        prem_fwd, prem_keep = await K.perk(uid, "fwd"), await K.perk(uid, "nodel")
+        protect = f["protect"] and not prem_fwd; ttl = 0 if prem_keep else f["ttl_s"]
+        n0 = await K.bot.send_message(uid, T("📦 Sending all <b>{n}</b> parts in order. Please wait…", n=len(parts)), parse_mode=H)
+        allids, sent = [n0.id], 0
+        for i in parts:
+            b = s["buttons"][i]
+            h = await K.bot.send_message(uid, f"📖 <b>{html.escape(s['name'])}</b> — {html.escape(b['t'])}", parse_mode=H); allids.append(h.id)
+            got = []
+            try: await deliver(uid, code, i, got)
+            except Exception: logging.exception("deliver_all part")
+            allids += got; sent += 1 if got else 0
+            await asyncio.sleep(0.5)
+        await K.ST.update_one({"_id": K.today()}, {"$inc": {"opens": 1}}, upsert=True)
+        lines = []
+        if prem_fwd or prem_keep: lines.append(T("💎 <b>Premium perks applied</b>"))
+        if sent < len(parts): lines.append(T("⚠️ Only {a} of {b} parts could be sent. Tap the part you missed.", a=sent, b=len(parts)))
+        if ttl: lines.append(T("⏳ <b>Auto-delete:</b> {t} (at {u})", t=K.fmt_dur(ttl), u=K.fmt_ist(time.time() + ttl)))
+        if protect: lines.append(T("🛡 <b>Protected:</b> forwarding and saving are disabled"))
+        head = T("✅ <b>{n}</b> — {x}/{y} parts sent", n=html.escape(s["name"]), x=sent, y=len(parts))
+        n = await K.bot.send_message(uid, head + ("\n\n" + bq("\n".join(lines)) if lines else "") + ("\n\n" + T("Please save the files before they are deleted.") if ttl else ""), parse_mode=H)
+        if ttl: await K.schedule_many(uid, allids + [n.id], ttl)
+        await K.log(f"#file_open\n👤 {uid}\n📖 {s['name']} — FULL\n📁 {sent}/{len(parts)} part(s)")
+    finally: RUNNING.discard(uid)
 
 @Client.on_callback_query(filters.regex(r"^(gf|dl|rg):"))
 async def cb(c, q):
@@ -177,4 +221,5 @@ async def cb(c, q):
     await q.answer(T("📥 Sending…"))
     try: await q.message.delete()
     except Exception: pass
+    if t["idx"] == FULL: return await deliver_all(uid, t["code"])
     await deliver(uid, t["code"], t["idx"])
