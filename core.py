@@ -123,6 +123,7 @@ def group_kb(s):
 
 # ---------- parts keyboard (custom reply keyboard, 2 x 2 grid, stays until closed) ----------
 NAV_PREV, NAV_NEXT, NAV_ALL, NAV_PAGES, NAV_CLOSE, SEP = "◀️", "▶️", "👁 VIEW ALL", "↩️ PAGES", "❌", " · "
+NAV_FULL = "📦 GET FULL EPISODES"        # sends every part, first to latest, in one go
 PER, PER_ALL = 10, 60            # parts per page / per page in "view all" (a reply keyboard can hold ~100 buttons)
 
 def part_label(s, b): return f"{b['t']}{SEP}{s['name']}"
@@ -151,6 +152,7 @@ def parts_markup(s, page=0, all_=False):
     if nav: rows.append(nav)
     if all_: rows.append([KeyboardButton(NAV_PAGES)])
     elif len(items) > PER: rows.append([KeyboardButton(NAV_ALL)])
+    rows.append([KeyboardButton(NAV_FULL)])
     rows.append([KeyboardButton(NAV_CLOSE)])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True), mp
 
@@ -193,6 +195,12 @@ async def http_get(url, params=None):
     if _http is None or _http.closed: _http = aiohttp.ClientSession()
     async with _http.get(url, params=params, timeout=aiohttp.ClientTimeout(total=15)) as r:
         return await r.text()
+
+try:                                   # "no link preview" option: its name differs between Pyrogram / Kurigram versions
+    from pyrogram.types import LinkPreviewOptions
+    NOPREV = {"link_preview_options": LinkPreviewOptions(is_disabled=True)}
+except ImportError:
+    NOPREV = {"disable_web_page_preview": True}
 
 async def tgsend(chat, text): return await tg("sendMessage", chat_id=chat, text=text[:4000], disable_web_page_preview=True)
 
