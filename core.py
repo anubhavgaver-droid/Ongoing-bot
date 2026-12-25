@@ -19,7 +19,8 @@ PW = {}                         # uid -> user who is about to send a payment scr
 PENDING = {}                    # uid -> until when a verification is running (private search pauses)
 CACHE = {}                      # short-lived API cache
 CFG = {"autodel": 86400,        # SECONDS after which search results are deleted (0 = off)
-       "verify": {"on": False, "domain": "", "key": "", "steps": 1, "valid_s": 86400, "gaps": [0, 0], "tut": ""},
+       "verify": {"on": False, "domain": "", "key": "", "steps": 1, "valid_s": 86400, "gaps": [0, 0], "tut": "", "hide": True},      # ONGOING stories
+       "verify2": {"on": False, "domain": "", "key": "", "steps": 1, "valid_s": 43200, "gaps": [0, 0], "tut": "", "hide": True},    # COMPLETED stories (own shortener, steps, gaps, validity)
        #   steps   = how many shortener verifications (1, 2 or 3)
        #   gaps    = seconds of free access after step 1 and after step 2, before the next step is asked (0 = ask at once)
        #   valid_s = seconds of free access after the LAST step
@@ -203,7 +204,7 @@ async def init():
     x = await SET.find_one({"_id": "log"}); LOG["chat"] = x and x.get("chat")
     x = await SET.find_one({"_id": "autodel"})
     CFG["autodel"] = (x.get("s") if x.get("s") is not None else x.get("h", 24) * 3600) if x else 86400   # old docs stored hours
-    for k in ("verify", "files", "premium"):
+    for k in ("verify", "verify2", "files", "premium"):
         x = await SET.find_one({"_id": k})
         if x: CFG[k].update(x["v"])
     for k, d in {"skipver": True, "fwd": True, "nodel": False, "stream": True}.items(): CFG["premium"]["perks"].setdefault(k, d)
@@ -211,7 +212,8 @@ async def init():
     v, f = CFG["verify"], CFG["files"]                  # old settings stored hours / minutes: convert once
     if "hours" in v: v["valid_s"] = int(v.pop("hours") * 3600)
     if "ttl" in f: f["ttl_s"] = int(f.pop("ttl") * 60)
-    v["steps"] = min(3, max(1, int(v.get("steps", 1)))); v["gaps"] = (list(v.get("gaps", [])) + [0, 0])[:2]
+    for v in (CFG["verify"], CFG["verify2"]):
+        v["steps"] = min(3, max(1, int(v.get("steps", 1)))); v["gaps"] = (list(v.get("gaps", [])) + [0, 0])[:2]
     await VER.create_index("at", expireAfterSeconds=86400)
     x = await SET.find_one({"_id": "autorefresh"}); CFG["autorefresh"] = x["v"] if x else True
 

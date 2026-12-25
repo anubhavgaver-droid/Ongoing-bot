@@ -154,6 +154,38 @@ async def stream_route(r):
     except (ConnectionResetError, ConnectionError): pass       # the player closed the connection (seeking): normal
     return resp
 
+# ---------- verification redirect: users see OUR page / link, never the shortener link ----------
+VPAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>{head}<style>
+body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e8eaf0;font-family:system-ui,sans-serif}}
+.c{{text-align:center;padding:32px 24px;max-width:340px}}.s{{width:44px;height:44px;margin:0 auto 20px;border:4px solid #2a2f3a;border-top-color:#4f8cff;border-radius:50%;animation:r 1s linear infinite}}
+@keyframes r{{to{{transform:rotate(360deg)}}}}h1{{font-size:20px;margin:0 0 8px}}p{{color:#9aa3b2;font-size:14px;margin:0 0 18px}}
+a.b{{display:inline-block;background:#4f8cff;color:#fff;text-decoration:none;padding:11px 26px;border-radius:10px;font-weight:600}}</style></head>
+<body><div class="c">{body}</div></body></html>"""
+
+async def _vtok(r):
+    t = await K.VER.find_one({"_id": r.match_info["tok"]})
+    return t if t and t.get("sk") == r.match_info["sk"] else None
+
+async def v_page(r):
+    t = await _vtok(r); tok, sk = r.match_info["tok"], r.match_info["sk"]
+    if not t:
+        body = '<h1>Link expired</h1><p>Go back to the bot and tap the file button again.</p>'
+        return web.Response(text=VPAGE.format(title="Link expired", head="", body=body), content_type="text/html")
+    if t.get("ok"):
+        body = '<h1>Already verified ✅</h1><p>Go back to the bot and tap Get File.</p>'
+        return web.Response(text=VPAGE.format(title="Verified", head="", body=body), content_type="text/html")
+    go = f"/go/{tok}/{sk}"
+    body = f'<div class="s"></div><h1>Verifying…</h1><p>Please wait, you are being redirected.</p><a class="b" href="{go}">Continue</a>'
+    head = f'<meta http-equiv="refresh" content="2;url={go}">'
+    return web.Response(text=VPAGE.format(title="Verification", head=head, body=body), content_type="text/html", headers={"Cache-Control": "no-store"})
+
+async def v_go(r):
+    t = await _vtok(r)
+    if not t or t.get("ok") or not t.get("short"): raise web.HTTPFound(f"/v/{r.match_info['tok']}/{r.match_info['sk']}")
+    await K.VER.update_one({"_id": t["_id"]}, {"$set": {"t": time.time()}})       # the "came back too fast" timer starts when the shortener really opens
+    raise web.HTTPFound(t["short"])
+
 @web.middleware
 async def errs(request, handler):
     try:
@@ -175,6 +207,7 @@ def make_app():
                     web.get("/api/stories", api_list), web.get("/api/home", api_home), web.get("/api/story/{c}", api_story),
                     web.get("/api/me", api_me), web.post("/api/follow", api_follow), web.post("/api/theme", api_theme),
                     web.get("/photo/{c}", photo_route),
+                    web.get("/v/{tok}/{sk}", v_page), web.get("/go/{tok}/{sk}", v_go),
                     web.get("/player", lambda r: web.FileResponse(PLAYER)),
                     web.get("/api/play", api_play), web.get("/stream/{t}/{i}", stream_route)])
     return app
